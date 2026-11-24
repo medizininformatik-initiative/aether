@@ -91,7 +91,7 @@ func watchStopRequests(
 func stopOnRequest(jobsDir string, jobID string, logger *lib.Logger) bool {
 	fmt.Printf("\nStop requested. Stopping job %s\n", jobID)
 
-	err := pipeline.StopJobAndCancelExtraction(context.Background(), jobsDir, jobID, logger)
+	runningTORCHJobID, err := pipeline.StopJobAndCancelExtraction(context.Background(), jobsDir, jobID, logger)
 	var ended *pipeline.JobEndedError
 	if errors.As(err, &ended) {
 		logger.Info("Stop request ignored", "job_id", jobID, "status", ended.Status)
@@ -101,7 +101,8 @@ func stopOnRequest(jobsDir string, jobID string, logger *lib.Logger) bool {
 		logger.Warn("Failed to stop the job cleanly", "job_id", jobID, "error", err)
 	}
 
-	fmt.Printf("Continue it with: aether pipeline continue <config> %s\n", jobID)
+	reportStop(os.Stdout, jobID, runningTORCHJobID)
+	reportCancelledTORCHJob(os.Stdout, jobsDir, jobID)
 	_ = logger.Close()
 	return true
 }

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -207,6 +208,27 @@ func TestStopJob_StopsJobWhoseProcessDiedWithoutRecord(t *testing.T) {
 	assert.False(t, stopMarkerExists(jobsDir))
 }
 
+// TORCH keeps a cancelled TORCH job and its data, thus the report must tell
+// that the cancel does not delete them.
+func TestStopJob_ReportsThatCancelDoesNotDeleteTORCHJob(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	logger := stopTestLogger()
+	job := persistTORCHJob(t, server.URL, logger)
+	job.TORCHJobID = "torch-job-1"
+	job.TORCHExtractionURL = server.URL + "/fhir/__status/torch-job-1"
+	require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
+	var out bytes.Buffer
+
+	err := stopJob(job.Config.JobsDir, "aether.yaml", job.JobID, time.Second, 10*time.Millisecond, &out, logger)
+
+	require.NoError(t, err)
+	assert.Contains(t, out.String(),
+		"TORCH job torch-job-1 is cancelled. The cancel does not delete it: the TORCH server keeps the TORCH job and its data.\n")
+}
+
 func TestStopJob_FailedTORCHCancelKeepsStopAndIsAnError(t *testing.T) {
 	var cancels atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -224,11 +246,47 @@ func TestStopJob_FailedTORCHCancelKeepsStopAndIsAnError(t *testing.T) {
 	err := stopJob(job.Config.JobsDir, "aether.yaml", job.JobID, time.Second, 10*time.Millisecond, &out, logger)
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "job "+job.JobID+" is stopped, but the TORCH cancel failed")
+	assert.Contains(t, err.Error(), "job "+job.JobID+" is stopped, but failed to cancel TORCH job torch-job-1")
 	assert.EqualValues(t, 1, cancels.Load())
 	stored, loadErr := pipeline.LoadJob(job.Config.JobsDir, job.JobID)
 	require.NoError(t, loadErr)
 	assert.Equal(t, models.JobStatusStopped, stored.Status)
+}
+
+// A TORCH job that is cancelled does not run, thus a handle that the state file
+// cannot clear is not an error.
+func TestStopJob_FailedHandleClearAfterCancelIsNotAnError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	logger := stopTestLogger()
+	job := persistTORCHJob(t, server.URL, logger)
+	job.TORCHJobID = "torch-job-1"
+	job.TORCHExtractionURL = server.URL + "/fhir/__status/torch-job-1"
+	job.Status = models.JobStatusStopped
+	require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
+	failStateWriteOnNth(t, 1)
+	var out bytes.Buffer
+
+	err := stopJob(job.Config.JobsDir, "aether.yaml", job.JobID, time.Second, 10*time.Millisecond, &out, logger)
+
+	require.NoError(t, err)
+	assert.Contains(t, out.String(), "Job "+job.JobID+" stopped")
+}
+
+// If the stop is not saved, the job is not stopped, thus the error must not
+// say that it is.
+func TestStopJob_FailedStopSaveDoesNotSayStopped(t *testing.T) {
+	jobsDir := persistRunningJob(t)
+	failStateWriteOnNth(t, 1)
+	var out bytes.Buffer
+
+	err := stopJob(jobsDir, "aether.yaml", watcherTestJobID, time.Second, 10*time.Millisecond, &out, stopTestLogger())
+
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "is stopped")
+	assert.Contains(t, err.Error(), "failed to stop job "+watcherTestJobID)
 }
 
 // After the process records the stop, it can still need time, for example for
@@ -276,8 +334,55 @@ func TestStopJob_CancelsTORCHJobAgainAfterTheProcessStopped(t *testing.T) {
 				assert.Contains(t, out.String(), "Job "+job.JobID+" stopped")
 			} else {
 				require.Error(t, err)
-				assert.Contains(t, err.Error(), "the TORCH cancel failed")
+				assert.Contains(t, err.Error(), "failed to cancel TORCH job")
 			}
+		})
+	}
+}
+
+// The process cancels the TORCH job and removes its handle. The stop command
+// must still tell that the cancel does not delete the TORCH job.
+func TestStopJob_ReportsTORCHJobThatTheProcessCancelled(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	logger := stopTestLogger()
+	job := persistTORCHJob(t, server.URL, logger)
+	job.TORCHJobID = "torch-job-1"
+	job.TORCHExtractionURL = server.URL + "/fhir/__status/torch-job-1"
+	require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
+	holdJobLockUntilStopRequest(t, job.Config.JobsDir, job.JobID, func() {
+		_, _ = pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, logger)
+	})
+	var out bytes.Buffer
+
+	err := stopJob(job.Config.JobsDir, "aether.yaml", job.JobID, 5*time.Second, 10*time.Millisecond, &out, logger)
+
+	require.NoError(t, err)
+	assert.Contains(t, out.String(), "TORCH job torch-job-1 is cancelled. The cancel does not delete it")
+}
+
+// A TORCH job that does not exist, or that is in a final state, was not
+// cancelled by aether, thus the report does not name it.
+func TestStopJob_NoCancelReportIfTORCHJobWasNotCancelled(t *testing.T) {
+	for name, code := range map[string]int{"gone": http.StatusGone, "final state": http.StatusConflict} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(code)
+			}))
+			defer server.Close()
+			logger := stopTestLogger()
+			job := persistTORCHJob(t, server.URL, logger)
+			job.TORCHJobID = "torch-job-1"
+			job.TORCHExtractionURL = server.URL + "/fhir/__status/torch-job-1"
+			require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
+			var out bytes.Buffer
+
+			err := stopJob(job.Config.JobsDir, "aether.yaml", job.JobID, time.Second, 10*time.Millisecond, &out, logger)
+
+			require.NoError(t, err)
+			assert.NotContains(t, out.String(), "is cancelled")
 		})
 	}
 }

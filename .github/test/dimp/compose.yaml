@@ -47,7 +47,7 @@ services:
       retries: 10
 
   vfps:
-    image: ghcr.io/miracum/vfps:v1.31.2@sha256:465d0efbd3018cfcf6edc1e8b138f1ff2fdce51a9352e6c4d29cf8c317f30c1d # x-release-please-version
+    image: ghcr.io/miracum/vfps:v1.31.3@sha256:bce851b0b50539562cbd8de47712fafc71a18e5f4a94623d6db8c3ea05aeed46 # x-release-please-version
     networks: [ "dimp", "vfps" ]
     ports: [ ":8080", ":8081" ]
     environment:

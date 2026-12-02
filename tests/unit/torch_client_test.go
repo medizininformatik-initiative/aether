@@ -1,6 +1,7 @@
 package unit
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -688,6 +689,25 @@ func TestTORCHClient_DownloadExtractionFiles_Success(t *testing.T) {
 		content, _ := os.ReadFile(filePath)
 		assert.Contains(t, string(content), "Patient")
 	}
+}
+
+func TestTORCHClient_DownloadExtractionFiles_WarnsWhenResourceCountFails(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/fhir+ndjson")
+		_, _ = w.Write([]byte("{\"resourceType\":\"Bundle\",\"id\":\"1\"}\n{not json\n"))
+	}))
+	defer server.Close()
+	var logs bytes.Buffer
+	logger := lib.NewLoggerWithWriter(lib.LogLevelDebug, &logs)
+	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1, InitialBackoffMs: 1, MaxBackoffMs: 1}, models.TLSConfig{}, logger)
+	client := services.NewTORCHClient(models.TORCHConfig{BaseURL: server.URL}, httpClient, logger)
+
+	files, err := client.DownloadExtractionFiles([]string{server.URL + "/output/batch-1.ndjson"}, t.TempDir(), false, false, "")
+
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Contains(t, logs.String(), "Failed to count resources")
+	assert.Contains(t, logs.String(), "batch-1.ndjson")
 }
 
 func TestTORCHClient_DownloadExtractionFiles_PartialFailure(t *testing.T) {

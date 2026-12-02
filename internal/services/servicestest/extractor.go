@@ -15,9 +15,21 @@ type MockExtractor struct {
 	SubmitFunc   func(crtdlPath string) (string, error)
 	PollFunc     func(extractionURL string, showProgress bool) ([]string, error)
 	DownloadFunc func(fileURLs []string, destinationDir string, showProgress, compress bool, compressionLevel string) ([]models.FHIRDataFile, error)
+	// SummaryFunc backs JobSummary; nil reports no summary.
+	SummaryFunc func() *services.TORCHJobSummary
 }
 
-var _ services.Extractor = (*MockExtractor)(nil)
+var (
+	_ services.Extractor       = (*MockExtractor)(nil)
+	_ services.SummaryReporter = (*MockExtractor)(nil)
+)
+
+func (m *MockExtractor) JobSummary() *services.TORCHJobSummary {
+	if m.SummaryFunc != nil {
+		return m.SummaryFunc()
+	}
+	return nil
+}
 
 func (m *MockExtractor) SubmitExtraction(crtdlPath string) (string, error) {
 	if m.SubmitFunc != nil {

@@ -3,6 +3,9 @@ package pipeline
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
@@ -144,6 +147,7 @@ func importHTTP(ctx *StepContext, httpClient *services.HTTPClient, importDir str
 func importTORCH(ctx *StepContext, httpClient *services.HTTPClient, importDir string) ([]models.FHIRDataFile, error) {
 	job := ctx.Job
 	compression := job.Config.Compression
+	removeOldTORCHSummary(ctx.Layout.TORCHSummaryPath(), ctx.Logger)
 
 	if job.InputType == models.InputTypeTORCHURL {
 		if err := services.ValidateImportSource(job.InputSource, models.InputTypeTORCHURL, false); err != nil {
@@ -195,8 +199,18 @@ func executeTORCHExtraction(job *models.PipelineJob, importDir string, httpClien
 		return nil, fmt.Errorf("TORCH extraction failed: %w", err)
 	}
 
+	return finishTORCHImport(job, torchClient, fileURLs, "TORCH extraction returned no files (empty cohort)", importDir, logger, showProgress, compress, compressionLevel)
+}
+
+// finishTORCHImport reports the TORCH job summary of a completed extraction,
+// downloads its files, and cross-checks the patient count. emptyMsg is the
+// warning for a result without files.
+func finishTORCHImport(job *models.PipelineJob, torchClient services.Extractor, fileURLs []string, emptyMsg, importDir string, logger *lib.Logger, showProgress, compress bool, compressionLevel string) ([]models.FHIRDataFile, error) {
+	summary := reportTORCHSummary(job, torchClient, logger)
+
 	if len(fileURLs) == 0 {
-		logger.Warn("TORCH extraction returned no files (empty cohort)")
+		logger.Warn(emptyMsg)
+		warnOnPatientCountMismatch(summary, nil, logger)
 		return []models.FHIRDataFile{}, nil
 	}
 
@@ -204,7 +218,56 @@ func executeTORCHExtraction(job *models.PipelineJob, importDir string, httpClien
 	if err != nil {
 		return nil, fmt.Errorf("failed to download TORCH files: %w", err)
 	}
+	warnOnPatientCountMismatch(summary, files, logger)
 	return files, nil
+}
+
+// warnOnPatientCountMismatch cross-checks the final patient count of the TORCH
+// summary against the downloaded patient bundles.
+func warnOnPatientCountMismatch(summary *services.TORCHJobSummary, files []models.FHIRDataFile, logger *lib.Logger) {
+	if summary == nil || summary.FinalPatients == nil {
+		return
+	}
+	if n := services.CountPatientBundles(files); n != *summary.FinalPatients {
+		logger.Warn("TORCH final patient count differs from downloaded patient bundles", "final", *summary.FinalPatients, "patient_bundles", n)
+	}
+}
+
+// reportTORCHSummary logs the job summary of the completed extraction and
+// saves it to the job directory. It returns nil when the extractor has no
+// summary. Saving is best effort; a failed write never fails the step.
+func reportTORCHSummary(job *models.PipelineJob, torchClient services.Extractor, logger *lib.Logger) *services.TORCHJobSummary {
+	var summary *services.TORCHJobSummary
+	if reporter, ok := torchClient.(services.SummaryReporter); ok {
+		summary = reporter.JobSummary()
+	}
+	if summary == nil {
+		logger.Info("TORCH summary not available")
+		return nil
+	}
+
+	logger.Info(fmt.Sprintf("TORCH summary | cohort %s, final %s, excluded: %s", countText(summary.CohortPatients), countText(summary.FinalPatients), summary.ExcludedText()))
+	layout := services.NewJobLayout(job.Config.JobsDir, job.JobID, nil)
+	path := layout.TORCHSummaryPath()
+	if err := lib.AtomicWriteFile(path, summary.Raw, 0o644); err != nil {
+		logger.Warn("failed to save TORCH summary", "path", path, "error", err)
+	}
+	return summary
+}
+
+// removeOldTORCHSummary removes the summary of an earlier run, so that the job
+// directory never holds a summary that does not match the imported files.
+func removeOldTORCHSummary(path string, logger *lib.Logger) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		logger.Warn("failed to remove old TORCH summary", "path", path, "error", err)
+	}
+}
+
+func countText(count *int) string {
+	if count == nil {
+		return "unknown"
+	}
+	return strconv.Itoa(*count)
 }
 
 // attachTORCHProgressPersistence registers a progress handler on the TORCH
@@ -290,19 +353,7 @@ func executeTORCHDownload(job *models.PipelineJob, importDir string, httpClient 
 	if err != nil {
 		return nil, fmt.Errorf("failed to get TORCH result: %w", err)
 	}
-
-	if len(fileURLs) == 0 {
-		logger.Warn("TORCH result URL returned no files")
-		return []models.FHIRDataFile{}, nil
-	}
-
-	// Download files
-	files, err := torchClient.DownloadExtractionFiles(fileURLs, importDir, showProgress, compress, compressionLevel)
-	if err != nil {
-		return nil, fmt.Errorf("failed to download TORCH files: %w", err)
-	}
-
-	return files, nil
+	return finishTORCHImport(job, torchClient, fileURLs, "TORCH result URL returned no files", importDir, logger, showProgress, compress, compressionLevel)
 }
 
 // classifyImportError determines if an import error is transient or non-transient

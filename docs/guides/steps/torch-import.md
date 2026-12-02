@@ -37,6 +37,39 @@ The percent value is an estimate: each active batch counts as
 The Task API extension needs TORCH v1.0.2 or later. Against an older TORCH,
 aether falls back to the `OperationOutcome` diagnostics text, as before.
 
+## Job summary
+
+TORCH v1.0.0 and later adds a job summary to the status response of a
+completed extraction. The summary counts the patients of the cohort, the
+patients that remain after the extraction, and the patients that each stage
+excludes. When the extraction is complete, aether does these steps:
+
+1. It writes one line to `job.log`, for example:
+
+   ```
+   TORCH summary | cohort 1250, final 830, excluded: CONSENT_FETCH 412, DIRECT_LOAD 5, CASCADING_DELETE 3
+   ```
+
+   TORCH reports each stage, also when the stage excludes no patients. The
+   line does not show a stage with 0 patients. If no stage excludes patients,
+   the line shows `excluded: none`.
+
+2. It saves the full summary to `jobs/<job-id>/torch-job-summary.json`. The
+   file stays when TORCH deletes the job. When the TORCH import step starts
+   again, for example after an error, aether first removes the file of the
+   earlier run.
+3. It counts the patient bundles in the downloaded files. Each line of a batch
+   file is one patient bundle; `core.ndjson` does not count. If this number
+   differs from the final count of the summary, aether logs a warning. If the
+   summary has no final count, aether does not do this check.
+
+If a count is not in the summary, the line shows `unknown` for that count.
+
+If the response has no summary, for example from an older TORCH version, aether
+logs `TORCH summary not available` and continues. If the summary is in the
+response but aether cannot read it, aether also logs the warning
+`TORCH summary cannot be read` with the cause.
+
 ## Configuration
 
 ```yaml

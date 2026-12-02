@@ -93,8 +93,8 @@ jobs:
       - name: Download flattening lookup release
         env:
           # renovate: datasource=github-release-attachments depName=medizininformatik-initiative/fhir-ontology-generator
-          FLATTENING_VERSION: v5.2.1
-          FLATTENING_CHECKSUM: 18fb1eca395d5b69cd2e4848a093f7b63283aa323e34266ee3dfa264b8e08144
+          FLATTENING_VERSION: v5.2.2
+          FLATTENING_CHECKSUM: b9631c0a202ed911a533bd109dc65979af83e65f0701d3a727e897458e0c724f
         run: .github/scripts/download-flattening-lookup.sh
 
       - name: Run lookup compatibility test

@@ -184,24 +184,24 @@ func init() {
 // checkFlatteningLookup validates the flatten-lookup file before the first
 // step starts, so a defective file stops the job before hours of extraction.
 // The check runs only when the flattening step is enabled. It returns the
-// loaded tables for the CRTDL check. It returns the warnings also with an
-// error, and does not log them.
-func checkFlatteningLookup(config *models.ProjectConfig) ([]models.LookupTable, []services.LookupWarning, error) {
+// loaded tables for the CRTDL check. It returns the report also with an
+// error, and does not log it.
+func checkFlatteningLookup(config *models.ProjectConfig) ([]models.LookupTable, services.LookupReport, error) {
 	if !config.Pipeline.IsStepEnabled(models.StepFlattening) {
-		return nil, nil, nil
+		return nil, services.LookupReport{}, nil
 	}
-	tables, warnings, err := services.LoadLookupFile(config.Services.Flattening.LookupPath)
+	tables, report, err := services.LoadLookupFile(config.Services.Flattening.LookupPath)
 	if err != nil {
-		return nil, warnings, fmt.Errorf("lookup file check failed: %w\n\nCorrect the file at services.flattening.lookup_path before you start the pipeline", err)
+		return nil, report, fmt.Errorf("lookup file check failed: %w\n\nCorrect the file at services.flattening.lookup_path before you start the pipeline", err)
 	}
-	return tables, warnings, nil
+	return tables, report, nil
 }
 
-// verifyFlatteningLookup runs checkFlatteningLookup and logs the warnings at
+// verifyFlatteningLookup runs checkFlatteningLookup and logs the report at
 // once.
 func verifyFlatteningLookup(config *models.ProjectConfig, logger *lib.Logger) ([]models.LookupTable, error) {
-	tables, warnings, err := checkFlatteningLookup(config)
-	logLookupWarnings(warnings, logger)
+	tables, report, err := checkFlatteningLookup(config)
+	logLookupReport(report, logger)
 	return tables, err
 }
 
@@ -213,9 +213,14 @@ func commandLogLevel() lib.LogLevel {
 	return lib.LogLevelInfo
 }
 
-// logLookupWarnings writes one WARN line with the count per code. The
+// logLookupReport writes one INFO line with the version of the lookup file, if
+// it has one. Then it writes one WARN line with the count per code. The
 // locations can fill many kilobytes, so they go to DEBUG only.
-func logLookupWarnings(warnings []services.LookupWarning, logger *lib.Logger) {
+func logLookupReport(report services.LookupReport, logger *lib.Logger) {
+	if report.Version != "" {
+		logger.Info("Lookup file version", "version", report.Version)
+	}
+	warnings := report.Warnings
 	if len(warnings) == 0 {
 		return
 	}
@@ -274,7 +279,7 @@ func runPipelineStart(cmd *cobra.Command, args []string) error {
 	logger := lib.NewLogger(commandLogLevel())
 	defer func() { _ = logger.Close() }()
 
-	lookupWarnings, err := preflightStart(config, crtdlPath, logger)
+	lookupReport, err := preflightStart(config, crtdlPath, logger)
 	if err != nil {
 		return err
 	}
@@ -283,9 +288,9 @@ func runPipelineStart(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	// The lookup warnings are logged after job.log is attached, so job.log
+	// The lookup report is logged after job.log is attached, so job.log
 	// keeps the locations also without --verbose.
-	logLookupWarnings(lookupWarnings, logger)
+	logLookupReport(lookupReport, logger)
 	return runStartJob(config, job, logger)
 }
 
@@ -387,19 +392,19 @@ func crtdlCheckError(err error) error {
 
 // preflightStart runs the checks that stop a defective start before the job
 // directory exists and before hours of extraction. It returns the lookup
-// warnings, so the caller can log them after it attaches job.log. If the
-// check fails, it logs the warnings at once, because they can explain the
+// report, so the caller can log it after it attaches job.log. If the
+// check fails, it logs the report at once, because it can explain the
 // failure.
-func preflightStart(config *models.ProjectConfig, crtdlPath string, logger *lib.Logger) ([]services.LookupWarning, error) {
-	lookupTables, lookupWarnings, err := checkFlatteningLookup(config)
+func preflightStart(config *models.ProjectConfig, crtdlPath string, logger *lib.Logger) (services.LookupReport, error) {
+	lookupTables, lookupReport, err := checkFlatteningLookup(config)
 	if err == nil {
 		err = preflightCRTDLAndServices(config, crtdlPath, lookupTables)
 	}
 	if err != nil {
-		logLookupWarnings(lookupWarnings, logger)
-		return nil, err
+		logLookupReport(lookupReport, logger)
+		return services.LookupReport{}, err
 	}
-	return lookupWarnings, nil
+	return lookupReport, nil
 }
 
 // preflightCRTDLAndServices runs the checks of preflightStart that follow the

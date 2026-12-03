@@ -79,6 +79,12 @@ against the flatten-lookup schema and the cross-references between elements
 with a message that names each defect. Warning findings go to the log, and the
 pipeline continues.
 
+aether accepts two forms of the lookup file: the legacy top-level array of
+lookup tables, and an object with the keys `version` and `profiles`. The
+`profiles` key holds the array of lookup tables. For the object form, aether
+writes the version to the log at the start. The version can be an empty string.
+In that case, aether writes no version line.
+
 aether also checks the CRTDL against the lookup file. The check uses the
 effective CRTDL, which includes the attributes and groups that CRTDL
 preprocessing adds. Each `groupReference` must be a profile URL in the lookup

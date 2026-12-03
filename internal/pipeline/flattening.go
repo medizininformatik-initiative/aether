@@ -91,7 +91,10 @@ func (flatteningStep) Run(ctx *StepContext) (StepResult, error) {
 	attributeGroups := services.GetAttributeGroups(crtdl)
 	fmt.Printf("Processing %d attribute group(s)...\n\n", len(attributeGroups))
 
-	views := buildGroupViews(attributeGroups, viewDefBuilder, viewDefWriter, logger)
+	views, err := buildGroupViews(attributeGroups, viewDefBuilder, viewDefWriter, logger)
+	if err != nil {
+		return StepResult{}, err
+	}
 
 	// Stream resources and flatten in batches, routed by the Provenance of each Bundle
 	totals, err := streamAndFlattenResources(
@@ -145,6 +148,10 @@ func loadFlatteningDefinitions(job *models.PipelineJob, logger *lib.Logger) (*mo
 		return nil, nil, fmt.Errorf("failed to load lookup tables: %w", err)
 	}
 
+	if err := services.CheckCRTDLAgainstLookup(crtdl, lookupTables); err != nil {
+		return nil, nil, err
+	}
+
 	return crtdl, lookupTables, nil
 }
 
@@ -168,8 +175,7 @@ func scanFlatteningInput(inputDir, jobID string, logger *lib.Logger) ([]string, 
 }
 
 // groupViews holds the ViewDefinition, CSV header, and CSV filename of each
-// attribute group, by group index. A group without a ViewDefinition has a nil
-// entry and no groupIDToIndex entry.
+// attribute group, by group index.
 type groupViews struct {
 	groupIDToIndex map[string]int
 	viewDefs       []*models.ViewDefinition
@@ -178,8 +184,8 @@ type groupViews struct {
 }
 
 // buildGroupViews builds the ViewDefinition of each attribute group and saves
-// it to disk. It skips a group whose ViewDefinition fails to build.
-func buildGroupViews(groups []models.AttributeGroup, builder *services.ViewDefinitionBuilder, writer *services.ViewDefinitionWriter, logger *lib.Logger) groupViews {
+// it to disk. If a ViewDefinition fails to build, it returns an error.
+func buildGroupViews(groups []models.AttributeGroup, builder *services.ViewDefinitionBuilder, writer *services.ViewDefinitionWriter, logger *lib.Logger) (groupViews, error) {
 	views := groupViews{
 		groupIDToIndex: make(map[string]int),
 		viewDefs:       make([]*models.ViewDefinition, len(groups)),
@@ -190,11 +196,7 @@ func buildGroupViews(groups []models.AttributeGroup, builder *services.ViewDefin
 	for i, group := range groups {
 		viewDef, err := builder.BuildViewDefinition(group)
 		if err != nil {
-			logger.Warn("Failed to build ViewDefinition for group, skipping",
-				"group_name", group.Name,
-				"error", err)
-			fmt.Printf("  ⚠ %s (skipped: %v)\n", group.Name, err)
-			continue
+			return groupViews{}, fmt.Errorf("failed to build ViewDefinition for group %q: %w", group.Name, err)
 		}
 
 		views.viewDefs[i] = viewDef
@@ -211,7 +213,7 @@ func buildGroupViews(groups []models.AttributeGroup, builder *services.ViewDefin
 		}
 	}
 
-	return views
+	return views, nil
 }
 
 // printGroupTotals prints the result of each attribute group and returns the
@@ -219,9 +221,6 @@ func buildGroupViews(groups []models.AttributeGroup, builder *services.ViewDefin
 func printGroupTotals(groups []models.AttributeGroup, views groupViews, totals []int) int {
 	filesWritten := 0
 	for i, group := range groups {
-		if views.viewDefs[i] == nil {
-			continue
-		}
 		if totals[i] == 0 {
 			fmt.Printf("  ⊙ %s (no matching resources)\n", group.Name)
 			continue
@@ -313,12 +312,10 @@ func (s *groupStreamer) init() {
 	}
 }
 
-// logSummaries logs the size statistics of each group that has a ViewDefinition.
+// logSummaries logs the size statistics of each group.
 func (s *groupStreamer) logSummaries() {
-	for i, st := range s.stats {
-		if s.viewDefs[i] != nil {
-			st.logSummary()
-		}
+	for _, st := range s.stats {
+		st.logSummary()
 	}
 }
 
@@ -421,7 +418,7 @@ func splitBundle(raw json.RawMessage) ([]bundleEntry, models.ProvenanceIndex) {
 // the compact JSON of the resource in a slice of exactly that size, so the byte
 // count equals the memory that the batch holds.
 func (s *groupStreamer) add(raw json.RawMessage, ref string, index models.ProvenanceIndex) error {
-	indices := routeResourceToGroups(ref, index, s.groupIDToIndex, s.viewDefs)
+	indices := routeResourceToGroups(ref, index, s.groupIDToIndex)
 	if len(indices) == 0 {
 		return nil
 	}
@@ -488,7 +485,7 @@ func annotateWithPartialFiles(err error, csvWriter *services.CSVWriter) error {
 
 // routeResourceToGroups determines which groups the resource reference belongs to based on
 // the provenance index. Returns the group indices for all matching groups.
-func routeResourceToGroups(ref string, provenanceIndex models.ProvenanceIndex, groupIDToIndex map[string]int, viewDefs []*models.ViewDefinition) []int {
+func routeResourceToGroups(ref string, provenanceIndex models.ProvenanceIndex, groupIDToIndex map[string]int) []int {
 	if ref == "" {
 		return nil
 	}
@@ -502,9 +499,6 @@ func routeResourceToGroups(ref string, provenanceIndex models.ProvenanceIndex, g
 	for _, groupID := range groupIDs {
 		groupIdx, exists := groupIDToIndex[groupID]
 		if !exists {
-			continue
-		}
-		if viewDefs[groupIdx] == nil {
 			continue
 		}
 		indices = append(indices, groupIdx)

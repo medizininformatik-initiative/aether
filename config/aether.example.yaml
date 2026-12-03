@@ -110,6 +110,9 @@ services:
   # Enriches CRTDL files with additional attributes required by DIMP before sending to TORCH.
   # This is needed when DIMP requires certain identifiers (e.g., PseudonymisierterIdentifier,
   # Aufnahmenummer) that are not part of the research query but needed for pseudonymization.
+  # If flattening is enabled, the lookup file (flattening.lookup_path) must contain each
+  # attribute_ref that an enrichment adds, for example the slice
+  # Patient.identifier:PseudonymisierterIdentifier. If it does not, "pipeline start" stops.
   crtdl_preprocessing:
     # Enable/disable CRTDL preprocessing (default: false)
     enabled: false

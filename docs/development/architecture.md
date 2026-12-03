@@ -183,6 +183,7 @@ jobs/
     ├── dimp/
     │   ├── dimped_Patient.ndjson.zst    # De-identified data (zstd)
     │   └── dimped_Observation.ndjson.zst
+    ├── torch-job-summary.json           # TORCH job summary (TORCH import only)
     └── job.log                          # Execution logs
 ```
 

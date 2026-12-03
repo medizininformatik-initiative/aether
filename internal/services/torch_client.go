@@ -34,6 +34,7 @@ type TORCHClient struct {
 	// Optional. Not on the Extractor interface, so a caller reaches it
 	// through the ProgressReporter type assertion.
 	progressHandler func(TORCHProgress)
+	jobSummary      *TORCHJobSummary
 }
 
 // SetProgressHandler registers a function that receives extraction progress
@@ -372,6 +373,7 @@ func (c *TORCHClient) SubmitExtractionWithContent(crtdlContent []byte) (string, 
 // Uses spinner for polling (duration unknown until extraction completes)
 func (c *TORCHClient) PollExtractionStatus(extractionURL string, showProgress bool) (fileURLs []string, err error) {
 	c.logger.Info("Polling TORCH extraction status", "url", extractionURL)
+	c.jobSummary = nil
 
 	// Setup polling configuration
 	pollConfig := NewPollConfig(c.config)
@@ -713,9 +715,12 @@ func (c *TORCHClient) downloadFileOnce(fileURL, destPath string, compress bool, 
 		fileSize = bytesWritten
 	}
 
-	lineCount, _ := lib.CountResourcesInFile(destPath)
-
 	fileName := filepath.Base(destPath)
+
+	lineCount, countErr := lib.CountResourcesInFile(destPath)
+	if countErr != nil {
+		c.logger.Warn("Failed to count resources, the resource count is incomplete", "file", fileName, "counted", lineCount, "error", countErr)
+	}
 
 	return models.FHIRDataFile{
 		FileName:   fileName,

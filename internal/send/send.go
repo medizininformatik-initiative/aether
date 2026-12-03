@@ -563,8 +563,7 @@ func uploadNDJSONFile(fhirClient *services.FHIRClient, filePath string, logger *
 // Core files must be loaded first to establish base resources
 func partitionCoreFiles(files []string) (coreFiles, otherFiles []string) {
 	for _, file := range files {
-		baseName := filepath.Base(file)
-		if baseName == "core.ndjson" || baseName == "core.ndjson.zst" {
+		if lib.IsCoreFile(file) {
 			coreFiles = append(coreFiles, file)
 		} else {
 			otherFiles = append(otherFiles, file)

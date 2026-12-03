@@ -82,6 +82,11 @@ func (c *TORCHClient) handlePollResponse(resp *http.Response) pollOutcome {
 		if err != nil {
 			return pollOutcome{err: err}
 		}
+		summary, summaryErr := parseJobSummary(bodyBytes)
+		if summaryErr != nil {
+			c.logger.Warn("TORCH summary cannot be read", "error", summaryErr)
+		}
+		c.jobSummary = summary
 		return pollOutcome{complete: true, fileURLs: fileURLs}
 
 	case http.StatusNotFound, http.StatusGone:

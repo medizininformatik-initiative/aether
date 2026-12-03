@@ -114,6 +114,7 @@ type fhirExtension struct {
 	URL          string          `json:"url"`
 	ValueInteger *int            `json:"valueInteger,omitempty"`
 	ValueString  string          `json:"valueString,omitempty"`
+	ValueObject  json.RawMessage `json:"valueObject,omitempty"`
 	Extension    []fhirExtension `json:"extension,omitempty"`
 }
 

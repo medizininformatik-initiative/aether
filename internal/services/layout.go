@@ -73,6 +73,13 @@ func (l JobLayout) ViewDefinitionsDir() string {
 	return filepath.Join(l.JobDir(), "viewdefinitions")
 }
 
+// TORCHSummaryPath returns the file the import step saves the TORCH job summary
+// to. It sits in the job root, not the import directory, so later steps do not
+// read it as input data.
+func (l JobLayout) TORCHSummaryPath() string {
+	return filepath.Join(l.JobDir(), "torch-job-summary.json")
+}
+
 // WaitDir returns the override directory for the wait step at waitStepIndex.
 // The directory is named after the step the wait immediately follows, matching
 // the path the paused pipeline tells the user to populate. It errors when the

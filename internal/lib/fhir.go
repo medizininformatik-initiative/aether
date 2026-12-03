@@ -5,7 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 )
+
+// CoreFileName is the TORCH output file that holds the resources that all
+// patients share.
+const CoreFileName = "core.ndjson"
+
+// IsCoreFile reports whether path names the TORCH core file, compressed or not.
+func IsCoreFile(path string) bool {
+	return GetUncompressedFilename(filepath.Base(path)) == CoreFileName
+}
 
 // FHIRResource represents a generic FHIR resource as a map
 // We don't parse the full FHIR schema - just treat it as JSON

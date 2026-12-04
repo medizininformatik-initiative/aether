@@ -172,6 +172,71 @@ func (c *TORCHClient) CancelExtraction(ctx context.Context, jobID string) error 
 	return nil
 }
 
+// ExtractionGone tells if the status URL of a TORCH job answers 404 or 410,
+// thus the TORCH job does not exist. It sends one request.
+func (c *TORCHClient) ExtractionGone(ctx context.Context, statusURL string) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, statusURL, nil)
+	if err != nil {
+		return false, fmt.Errorf("failed to create status request: %w", err)
+	}
+	if err := c.httpClient.ApplyAuth(req, c.config.EffectiveAuth()); err != nil {
+		return false, fmt.Errorf("failed to add auth header: %w", err)
+	}
+	resp, err := c.httpClient.DoOnce(req)
+	if err != nil {
+		return false, fmt.Errorf("TORCH status request failed: %w", err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone, nil
+}
+
+// TORCH job status codes in Task.businessStatus that tell why TORCH rejects a
+// cancel with 409.
+const (
+	TORCHStatusFailed  = "FAILED"
+	TORCHStatusDeleted = "DELETED"
+)
+
+// ExtractionStatus returns the TORCH job status code from the businessStatus
+// of GET {BaseURL}/fhir/Task/{jobID}, for example COMPLETED. It sends one
+// request.
+func (c *TORCHClient) ExtractionStatus(ctx context.Context, jobID string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.taskURL(jobID), nil)
+	if err != nil {
+		return "", fmt.Errorf("failed to create task request: %w", err)
+	}
+	if err := c.httpClient.ApplyAuth(req, c.config.EffectiveAuth()); err != nil {
+		return "", fmt.Errorf("failed to add auth header: %w", err)
+	}
+	resp, err := c.httpClient.DoOnce(req)
+	if err != nil {
+		return "", fmt.Errorf("TORCH task request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("TORCH task request returned status %d", resp.StatusCode)
+	}
+	var task struct {
+		BusinessStatus struct {
+			Coding []struct {
+				System string `json:"system"`
+				Code   string `json:"code"`
+			} `json:"coding"`
+		} `json:"businessStatus"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&task); err != nil {
+		return "", fmt.Errorf("failed to decode TORCH task: %w", err)
+	}
+	for _, coding := range task.BusinessStatus.Coding {
+		if coding.System == torchJobStatusSystem {
+			return coding.Code, nil
+		}
+	}
+	return "", fmt.Errorf("TORCH task has no job status")
+}
+
+const torchJobStatusSystem = "https://medizininformatik-initiative.de/torch/job-status"
+
 // fetchJobProgressChecked fetches progress and also reports whether the Task
 // API is usable. `supported == false` (non-200, or a body that is not a Task)
 // tells the poll loop to stop asking; a transport error or a Task without the

@@ -134,6 +134,47 @@ func TestStopRequestWatcher_RemoveWaitsForStopThatCameDuringSubmit(t *testing.T)
 	assert.EqualValues(t, 1, cancels.Load(), "the new TORCH job must be cancelled")
 }
 
+// The report names only a TORCH job that this stop cancelled. A new submit
+// replaces the TORCH job of an earlier cancel.
+func TestStopJob_DoesNotReportEarlierCancelledTORCHJob(t *testing.T) {
+	mock := mocktorch.New(mocktorch.Config{CohortSize: 10, BatchSize: 1, PollsPerBatch: 1_000_000}).Handler()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/$cancel") {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		mock.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	logger := stopTestLogger()
+	job := persistTORCHJob(t, server.URL, logger)
+	jobsDir := job.Config.JobsDir
+	job.CancelledTORCHJobID = "torch-job-A"
+	require.NoError(t, pipeline.UpdateJob(jobsDir, job))
+
+	lock, err := services.AcquireJobLock(jobsDir, job.JobID, logger)
+	require.NoError(t, err)
+	exited := make(chan int, 1)
+	stopWatcher := watchStopRequests(jobsDir, job.JobID, services.NewStopRequestCheck(jobsDir, job.JobID), logger, 10*time.Millisecond,
+		func(code int) {
+			_ = lock.Release()
+			exited <- code
+		})
+	defer stopWatcher()
+	// TORCH answers the cancel with 409, thus the step polls on until the test ends.
+	_ = runTORCHStepInBackground(job, logger)
+	require.Eventually(t, func() bool {
+		current, err := pipeline.LoadJob(jobsDir, job.JobID)
+		return err == nil && current.TORCHJobID != ""
+	}, 5*time.Second, 5*time.Millisecond, "extraction")
+	var out bytes.Buffer
+
+	require.NoError(t, stopJob(jobsDir, "aether.yaml", job.JobID, 5*time.Second, 10*time.Millisecond, &out, logger))
+
+	assert.Equal(t, 143, <-exited)
+	assert.NotContains(t, out.String(), "torch-job-A")
+}
+
 // TestStopJob_CancelsTORCHJobAndContinueSubmitsNewExtraction runs the torch step
 // against a TORCH job that does not end, stops the job from "another process",
 // and continues it.
@@ -171,23 +212,48 @@ func TestStopJob_CancelsTORCHJobAndContinueSubmitsNewExtraction(t *testing.T) {
 	stopped, err := pipeline.LoadJob(jobsDir, job.JobID)
 	require.NoError(t, err)
 	assert.Equal(t, models.JobStatusStopped, stopped.Status)
+	assert.Empty(t, stopped.TORCHJobID, "the cancelled TORCH job must leave no handle")
 	require.ErrorIs(t, <-stepResult, pipeline.ErrJobStopped)
 	assert.EqualValues(t, 1, submits.Load(), "the stopped process must not submit again")
 
 	pipeline.ResetStoppedJobsForTesting()
 	resumed, err := pipeline.LoadJob(jobsDir, job.JobID)
 	require.NoError(t, err)
+	resumedLock, err := services.AcquireJobLock(jobsDir, job.JobID, logger)
+	require.NoError(t, err)
+	resumedExited := make(chan int, 1)
+	resumedWatcher := watchStopRequests(jobsDir, job.JobID, services.NewStopRequestCheck(jobsDir, job.JobID), logger, 10*time.Millisecond,
+		func(code int) {
+			_ = resumedLock.Release()
+			resumedExited <- code
+		})
+	defer resumedWatcher()
 	resumedResult := runTORCHStepInBackground(resumed, logger)
-	require.Eventually(t, func() bool { return submits.Load() == 2 },
-		5*time.Second, 5*time.Millisecond, "new extraction")
+	var newStatusURL string
+	require.Eventually(t, func() bool {
+		current, err := pipeline.LoadJob(jobsDir, job.JobID)
+		if err != nil || current.TORCHJobID == "" || current.TORCHExtractionURL == statusURL {
+			return false
+		}
+		newStatusURL = current.TORCHExtractionURL
+		return true
+	}, 5*time.Second, 5*time.Millisecond, "new extraction")
+	require.Equal(t, http.StatusAccepted, torchStatusCode(t, newStatusURL))
 
+	out.Reset()
 	require.NoError(t, stopJob(jobsDir, "aether.yaml", job.JobID, 5*time.Second, 10*time.Millisecond, &out, logger))
-	// This test process runs both the step and the second stop, so the step sees
-	// the cancelled handle before any stop flag.
+
+	assert.Equal(t, 143, <-resumedExited)
+	assert.Equal(t, http.StatusGone, torchStatusCode(t, newStatusURL), "the new TORCH job must be cancelled")
+	stoppedAgain, err := pipeline.LoadJob(jobsDir, job.JobID)
+	require.NoError(t, err)
+	assert.Equal(t, models.JobStatusStopped, stoppedAgain.Status)
+	assert.Empty(t, stoppedAgain.TORCHJobID, "the cancelled new TORCH job must leave no handle")
 	select {
 	case err := <-resumedResult:
-		require.ErrorContains(t, err, "TORCH job handle is gone")
+		require.ErrorIs(t, err, pipeline.ErrJobStopped)
 	case <-time.After(10 * time.Second):
 		t.Fatal("the resumed step did not end after the stop")
 	}
+	assert.EqualValues(t, 2, submits.Load(), "the stopped process must not submit again")
 }

@@ -25,7 +25,7 @@ func TestVerifyFlatteningLookup_RejectsBadFileWhenFlatteningEnabled(t *testing.T
 	config.Pipeline.EnabledSteps = []models.StepName{models.StepFlattening}
 	config.Services.Flattening.LookupPath = path
 
-	err := verifyFlatteningLookup(&config, lib.DefaultLogger)
+	_, err := verifyFlatteningLookup(&config, lib.DefaultLogger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "lookup")
 }
@@ -37,7 +37,8 @@ func TestVerifyFlatteningLookup_SkipsCheckWhenFlatteningDisabled(t *testing.T) {
 	config.Pipeline.EnabledSteps = []models.StepName{models.StepLocalImport}
 	config.Services.Flattening.LookupPath = filepath.Join(t.TempDir(), "absent.json")
 
-	assert.NoError(t, verifyFlatteningLookup(&config, lib.DefaultLogger))
+	_, err := verifyFlatteningLookup(&config, lib.DefaultLogger)
+	assert.NoError(t, err)
 }
 
 const testViewDefinition = `{"select": [{"column": [{"name": "family", "path": "name.family", "type": "string"}]}]}`
@@ -84,7 +85,8 @@ func TestVerifyFlatteningLookup_SummarizesWarningsAndContinues(t *testing.T) {
 	var logOutput bytes.Buffer
 	logger := lib.NewLoggerWithWriter(lib.LogLevelInfo, &logOutput)
 
-	require.NoError(t, verifyFlatteningLookup(&config, logger))
+	_, err := verifyFlatteningLookup(&config, logger)
+	require.NoError(t, err)
 	output := logOutput.String()
 	assert.Equal(t, 1, strings.Count(output, "\n"))
 	assert.Contains(t, output, "[WARN]")
@@ -104,7 +106,8 @@ func TestVerifyFlatteningLookup_PutsAllCodesInOneWarnLine(t *testing.T) {
 	var logOutput bytes.Buffer
 	logger := lib.NewLoggerWithWriter(lib.LogLevelInfo, &logOutput)
 
-	require.NoError(t, verifyFlatteningLookup(&config, logger))
+	_, err := verifyFlatteningLookup(&config, logger)
+	require.NoError(t, err)
 	output := logOutput.String()
 	assert.Equal(t, 1, strings.Count(output, "\n"))
 	assert.Contains(t, output, "unresolved-child 1")
@@ -122,7 +125,8 @@ func TestVerifyFlatteningLookup_LogsNothingForCleanFile(t *testing.T) {
 	var logOutput bytes.Buffer
 	logger := lib.NewLoggerWithWriter(lib.LogLevelDebug, &logOutput)
 
-	require.NoError(t, verifyFlatteningLookup(&config, logger))
+	_, err := verifyFlatteningLookup(&config, logger)
+	require.NoError(t, err)
 	assert.Empty(t, logOutput.String())
 }
 
@@ -137,7 +141,7 @@ func TestVerifyFlatteningLookup_LogsWarningsBeforeError(t *testing.T) {
 	var logOutput bytes.Buffer
 	logger := lib.NewLoggerWithWriter(lib.LogLevelInfo, &logOutput)
 
-	err := verifyFlatteningLookup(&config, logger)
+	_, err := verifyFlatteningLookup(&config, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "duplicate profile URL")
 	assert.Contains(t, logOutput.String(), "unresolved-child 1")
@@ -149,7 +153,7 @@ func TestVerifyFlatteningLookup_LogsWarningsBeforeError(t *testing.T) {
 func TestCheckFlatteningLookup_ReturnsWarningsForLaterLog(t *testing.T) {
 	config := flatteningConfigWithLookup(writeParentMismatchLookup(t))
 
-	warnings, err := checkFlatteningLookup(&config)
+	_, warnings, err := checkFlatteningLookup(&config)
 
 	require.NoError(t, err)
 	require.Len(t, warnings, 1)
@@ -166,7 +170,7 @@ func TestCheckFlatteningLookup_ReturnsWarningsWithError(t *testing.T) {
 		`{"Patient.name": {"viewDefinition": `+testViewDefinition+`}}`,
 	))
 
-	warnings, err := checkFlatteningLookup(&config)
+	_, warnings, err := checkFlatteningLookup(&config)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "lookup file check failed")
@@ -179,7 +183,7 @@ func TestCheckFlatteningLookup_ReturnsWarningsWithError(t *testing.T) {
 // job.log also gets the locations at INFO level.
 func TestLogLookupWarnings_WritesLocationsToJobLogWithoutVerbose(t *testing.T) {
 	config := flatteningConfigWithLookup(writeParentMismatchLookup(t))
-	warnings, err := checkFlatteningLookup(&config)
+	_, warnings, err := checkFlatteningLookup(&config)
 	require.NoError(t, err)
 
 	var console bytes.Buffer
@@ -217,7 +221,8 @@ func TestVerifyFlatteningLookup_LogsWarningLocationsAtDebug(t *testing.T) {
 	var logOutput bytes.Buffer
 	logger := lib.NewLoggerWithWriter(lib.LogLevelDebug, &logOutput)
 
-	require.NoError(t, verifyFlatteningLookup(&config, logger))
+	_, err := verifyFlatteningLookup(&config, logger)
+	require.NoError(t, err)
 	output := logOutput.String()
 	assert.Contains(t, output, "[WARN]")
 	assert.Contains(t, output, "[DEBUG]")
@@ -239,7 +244,7 @@ func TestVerifyFlatteningLookupForJob_RejectsBadFileWhenFlatteningPending(t *tes
 	job.Config.Pipeline.EnabledSteps = []models.StepName{models.StepFlattening}
 	job.Config.Services.Flattening.LookupPath = path
 
-	err := verifyFlatteningLookupForJob(job, lib.DefaultLogger)
+	_, err := verifyFlatteningLookupForJob(job, lib.DefaultLogger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "lookup")
 }
@@ -255,7 +260,8 @@ func TestVerifyFlatteningLookupForJob_SkipsCompletedFlattening(t *testing.T) {
 	job.Config.Pipeline.EnabledSteps = []models.StepName{models.StepFlattening}
 	job.Config.Services.Flattening.LookupPath = filepath.Join(t.TempDir(), "absent.json")
 
-	assert.NoError(t, verifyFlatteningLookupForJob(job, lib.DefaultLogger))
+	_, err := verifyFlatteningLookupForJob(job, lib.DefaultLogger)
+	assert.NoError(t, err)
 }
 
 // TestVerifyFlatteningLookupForJob_SkipsJobWithoutFlatteningStep covers the
@@ -268,5 +274,6 @@ func TestVerifyFlatteningLookupForJob_SkipsJobWithoutFlatteningStep(t *testing.T
 	}
 	job.Config.Services.Flattening.LookupPath = filepath.Join(t.TempDir(), "absent.json")
 
-	assert.NoError(t, verifyFlatteningLookupForJob(job, lib.DefaultLogger))
+	_, err := verifyFlatteningLookupForJob(job, lib.DefaultLogger)
+	assert.NoError(t, err)
 }

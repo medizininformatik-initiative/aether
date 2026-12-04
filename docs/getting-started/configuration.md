@@ -216,6 +216,8 @@ retry:
 
 Enriches CRTDL files with extra attributes (for example, pseudonymization identifiers) before sending them to TORCH. Disabled by default.
 
+If the flattening step is enabled, the lookup file must contain each attribute that an enrichment adds. Each added `attributeRef` must be an element ID of the table of its group, also a slice such as `Patient.identifier:PseudonymisierterIdentifier`. If an added attribute is not in the lookup file, `aether pipeline start` stops with an error. See [Lookup File Validation](../guides/steps/flattening.md#lookup-file-validation).
+
 ```yaml
 services:
   crtdl_preprocessing:

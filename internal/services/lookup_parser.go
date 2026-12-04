@@ -8,30 +8,38 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 )
 
-// LoadLookupTables loads the lookup tables from a JSON file
-// The file contains an array of LookupTable objects
-// The flattenlookup library validates the raw file, so a file whose children
-// lists form a cycle is rejected here and every loaded table set is safe for
-// the builder. Warning findings are dropped; the pipeline start check reports
-// them.
+// LoadLookupTables loads the lookup tables from a JSON file and drops the
+// warning findings. Use LoadLookupFile to get the warnings too.
 func LoadLookupTables(path string) ([]models.LookupTable, error) {
+	tables, _, err := LoadLookupFile(path)
+	return tables, err
+}
+
+// LoadLookupFile reads the lookup file once, validates it, and returns its
+// tables and its warning findings. The file contains an array of LookupTable
+// objects. The flattenlookup library validates the raw file, so a file whose
+// children lists form a cycle is rejected here and every loaded table set is
+// safe for the builder. If the validation fails, the warnings are also
+// returned.
+func LoadLookupFile(path string) ([]models.LookupTable, []LookupWarning, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read lookup file: %w", err)
+		return nil, nil, fmt.Errorf("failed to read lookup file: %w", err)
 	}
 
-	if _, err := verifyLookupData(data); err != nil {
-		return nil, err
+	warnings, err := verifyLookupData(data)
+	if err != nil {
+		return nil, warnings, err
 	}
 
 	var tables []models.LookupTable
 	if err := json.Unmarshal(data, &tables); err != nil {
-		return nil, fmt.Errorf("failed to parse lookup file: %w", err)
+		return nil, warnings, fmt.Errorf("failed to parse lookup file: %w", err)
 	}
 
 	NormalizeLookupTables(tables)
 
-	return tables, nil
+	return tables, warnings, nil
 }
 
 // NormalizeLookupTables derives every Parent link from the Children lists.

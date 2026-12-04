@@ -414,3 +414,20 @@ func TestLoadLookupTablesRejectsDuplicateURL(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "duplicate profile URL")
 }
+
+func TestLoadLookupFileReturnsTablesAndWarnings(t *testing.T) {
+	view := `{"select": [{"column": [{"name": "c", "path": "id", "type": "string"}]}]}`
+	lookupPath := filepath.Join(t.TempDir(), "lookup.json")
+	require.NoError(t, os.WriteFile(lookupPath, []byte(`[{"url": "https://example.com/Patient", "resourceType": "Patient", "elements": {
+		"Patient.name": {"viewDefinition": `+view+`, "children": ["Patient.other"]},
+		"Patient.other": {"viewDefinition": `+view+`}
+	}}]`), 0o644))
+
+	tables, warnings, err := services.LoadLookupFile(lookupPath)
+
+	require.NoError(t, err)
+	require.Len(t, tables, 1)
+	assert.Equal(t, "https://example.com/Patient", tables[0].URL)
+	require.Len(t, warnings, 1)
+	assert.Equal(t, "parent-not-prefix", warnings[0].Code)
+}

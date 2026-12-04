@@ -370,7 +370,9 @@ func TestExecuteFlatteningStep_NoInputFiles(t *testing.T) {
 
 	// Create valid lookup table
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	lookupContent := `[{"url": "https://example.com/Test", "resourceType": "Test", "elements": {}}]`
+	lookupContent := `[{"url": "https://example.com/Test", "resourceType": "Test", "elements": {
+		"Test.id": {"viewDefinition": {"select": [{"column": [{"name": "id", "path": "id"}]}]}}
+	}}]`
 	require.NoError(t, os.WriteFile(lookupPath, []byte(lookupContent), 0644))
 
 	job := &models.PipelineJob{

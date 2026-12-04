@@ -2,10 +2,28 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://www.medizininformatik-initiative.de/schema/flatten-lookup.schema.json",
   "title": "flatten-lookup",
-  "description": "Lookup tables that map FHIR profile element IDs to SQL-on-FHIR ViewDefinition snippets for flattening.",
-  "type": "array",
-  "items": { "$ref": "#/$defs/lookupTable" },
+  "description": "Lookup tables that map FHIR profile element IDs to SQL-on-FHIR ViewDefinition snippets for flattening. A file is either an object with the keys version and profiles, or a top-level array of lookup tables (the legacy form).",
+  "if": { "type": "array" },
+  "then": { "$ref": "#/$defs/profiles" },
+  "else": { "$ref": "#/$defs/lookupFile" },
   "$defs": {
+    "profiles": {
+      "description": "The lookup tables, one per FHIR profile.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/lookupTable" }
+    },
+    "lookupFile": {
+      "type": "object",
+      "required": ["version", "profiles"],
+      "properties": {
+        "version": {
+          "description": "Version of the lookup file. It can be an empty string.",
+          "type": "string"
+        },
+        "profiles": { "$ref": "#/$defs/profiles" }
+      },
+      "additionalProperties": false
+    },
     "lookupTable": {
       "type": "object",
       "required": ["url", "resourceType", "elements"],

@@ -3,6 +3,7 @@ package cmd
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -239,4 +240,32 @@ func TestRunJobRun_RerunsCompletedStepWithForce(t *testing.T) {
 	job, err := pipeline.LoadJob(jobsDir, jobID)
 	require.NoError(t, err)
 	assert.Equal(t, models.JobStatusCompleted, job.Status)
+}
+
+func TestRunPipelineContinue_FailsWhenCRTDLDoesNotMatchLookupBeforeFlattening(t *testing.T) {
+	configPath, jobsDir, jobID := startJobFor(t, localImportWaitConfig)
+	config := preflightConfig(t, "", models.StepLocalImport)
+	useMismatchingLookup(t, config)
+	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {
+		reopenJob(job)
+		job.Steps = append(job.Steps, models.PipelineStep{Name: models.StepFlattening, Status: models.StepStatusPending})
+		job.Config.Pipeline.EnabledSteps = append(job.Config.Pipeline.EnabledSteps, models.StepFlattening)
+		job.Config.Services.Flattening.LookupPath = config.Services.Flattening.LookupPath
+	})
+
+	err := runPipelineContinue(pipelineContinueCmd, []string{configPath, jobID})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CRTDL does not match the lookup file")
+}
+
+func TestCheckJobCRTDLAgainstLookup_SkipsCompletedFlattening(t *testing.T) {
+	job := &models.PipelineJob{
+		CRTDLPath: startCRTDLFixture,
+		Config:    models.DefaultConfig(),
+		Steps:     []models.PipelineStep{{Name: models.StepFlattening, Status: models.StepStatusCompleted}},
+	}
+	job.Config.Services.Flattening.LookupPath = filepath.Join(t.TempDir(), "absent.json")
+
+	assert.NoError(t, checkJobCRTDLAgainstLookup(job, nil))
 }

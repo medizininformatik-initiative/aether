@@ -16,6 +16,19 @@
           ]
         }
       },
+      "Patient.identifier:PseudonymisierterIdentifier": {
+        "viewDefinition": {
+          "select": [
+            {
+              "forEach": "identifier.where(type.coding.where(system='http://terminology.hl7.org/CodeSystem/v3-ObservationValue' and code='PSEUDED').exists())",
+              "column": [
+                {"name": "pseudonym_system", "path": "system"},
+                {"name": "pseudonym_value", "path": "value"}
+              ]
+            }
+          ]
+        }
+      },
       "Patient.birthDate": {
         "viewDefinition": {
           "select": [

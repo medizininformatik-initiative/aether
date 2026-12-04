@@ -475,8 +475,10 @@ func TestExecuteFlatteningStep_LookupValidationError(t *testing.T) {
 	assert.Contains(t, err.Error(), "duplicate profile URL")
 }
 
-// TestExecuteFlatteningStep_ViewDefinitionBuildError tests line 141-146
-func TestExecuteFlatteningStep_ViewDefinitionBuildError(t *testing.T) {
+// TestExecuteFlatteningStep_FailsWhenGroupProfileIsNotInLookup covers a CRTDL
+// group whose profile is not in the lookup file: the step fails with a
+// non-transient error.
+func TestExecuteFlatteningStep_FailsWhenGroupProfileIsNotInLookup(t *testing.T) {
 	tempDir := t.TempDir()
 	jobID := "test-viewdef-error"
 	jobDir := filepath.Join(tempDir, "jobs", jobID)
@@ -499,13 +501,53 @@ func TestExecuteFlatteningStep_ViewDefinitionBuildError(t *testing.T) {
 
 	logger := createFlatteningTestLogger()
 
-	// This should complete without error (group is skipped)
 	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
-	require.NoError(t, err)
 
-	// Verify no CSV files were created (group was skipped)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CRTDL does not match the lookup file")
+	assert.Contains(t, err.Error(), "https://example.com/UnknownProfile")
+	var step *models.PipelineStep
+	for i := range job.Steps {
+		if job.Steps[i].Name == models.StepFlattening {
+			step = &job.Steps[i]
+		}
+	}
+	require.NotNil(t, step)
+	require.NotNil(t, step.LastError)
+	assert.Equal(t, models.ErrorTypeNonTransient, step.LastError.Type)
 	csvFiles, _ := filepath.Glob(filepath.Join(jobDir, "csv", "*.csv"))
 	assert.Empty(t, csvFiles)
+}
+
+// TestExecuteFlatteningStep_FailsWhenAttributeRefIsNotInLookup covers an
+// attribute that is not an element of its table: the step fails.
+func TestExecuteFlatteningStep_FailsWhenAttributeRefIsNotInLookup(t *testing.T) {
+	tempDir := t.TempDir()
+	jobDir := filepath.Join(tempDir, "jobs", "test-attr-missing")
+	inputDir := filepath.Join(jobDir, "import")
+	require.NoError(t, os.MkdirAll(inputDir, 0755))
+
+	crtdlPath := filepath.Join(tempDir, "test.json")
+	crtdl := validCRTDLEnvelope()
+	crtdl["dataExtraction"] = map[string]any{"attributeGroups": []map[string]any{{
+		"id": "group-1", "name": "Patient", "groupReference": "https://example.com/Patient",
+		"attributes": []map[string]any{{"attributeRef": "Patient.id", "mustHave": true}, {"attributeRef": "Patient.birthDate", "mustHave": false}},
+	}}}
+	data, err := json.Marshal(crtdl)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(crtdlPath, data, 0644))
+
+	lookupPath := filepath.Join(tempDir, "lookup.json")
+	writeTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
+	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "test.ndjson"), []byte(`{"resourceType":"Patient","id":"1"}`), 0644))
+
+	job := createFlatteningTestJob(healthyFlattenerURL(t), lookupPath, crtdlPath)
+
+	err = runPipelineStep(models.StepFlattening, job, jobDir, createFlatteningTestLogger())
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Patient.birthDate")
+	assert.Contains(t, err.Error(), "https://example.com/Patient")
 }
 
 // TestExecuteFlatteningStep_NoMatchingResources tests provenance-based filtering
@@ -1409,11 +1451,12 @@ func TestExecuteFlatteningStep_BatchFlushOnThreshold(t *testing.T) {
 	assert.GreaterOrEqual(t, len(contentLines), callCount+1)
 }
 
-// TestExecuteFlatteningStep_NilViewDefSkipped verifies that resources matching a group
-// whose ViewDefinition build failed (nil viewDef) are silently skipped
-func TestExecuteFlatteningStep_NilViewDefSkipped(t *testing.T) {
+// TestExecuteFlatteningStep_FailsBeforeFlatteningWhenGroupHasNoLookupTable verifies
+// that a group without a lookup table fails the step before any resource goes
+// to the flattener
+func TestExecuteFlatteningStep_FailsBeforeFlatteningWhenGroupHasNoLookupTable(t *testing.T) {
 	server := servicestest.NewFlattenerServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Should never be called — the only group has no valid ViewDefinition
+		// Should never be called: the step fails before it sends a request.
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer server.Close()
@@ -1427,8 +1470,7 @@ func TestExecuteFlatteningStep_NilViewDefSkipped(t *testing.T) {
 	profileURL := "https://example.com/Patient"
 	groupID := "group-patient"
 
-	// CRTDL references a profile, but the lookup table has NO matching entry for it.
-	// This means the ViewDefinition build will fail, leaving viewDefs[0] == nil.
+	// The CRTDL references a profile that the lookup file does not contain.
 	crtdlPath := filepath.Join(tempDir, "test.json")
 	writeTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
 
@@ -1436,7 +1478,7 @@ func TestExecuteFlatteningStep_NilViewDefSkipped(t *testing.T) {
 	// Write lookup for a completely different profile
 	writeTestLookupTable(t, lookupPath, "https://example.com/Observation", "Observation")
 
-	// Resource with provenance mapping to group — but viewDef is nil so it should be skipped
+	// A resource with a Provenance that maps it to the group.
 	patient := map[string]any{"resourceType": "Patient", "id": "1", "meta": map[string]any{"profile": []any{profileURL}}}
 	prov := makeProvenance("prov-1", "Patient/1", groupID)
 	bundle := makeBundle("b1", patient, prov)
@@ -1446,9 +1488,9 @@ func TestExecuteFlatteningStep_NilViewDefSkipped(t *testing.T) {
 	logger := createFlatteningTestLogger()
 
 	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
-	require.NoError(t, err)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), profileURL)
 
-	// No CSV should be created — ViewDefinition is nil, resource is skipped
 	csvFiles, _ := filepath.Glob(filepath.Join(jobDir, "csv", "*.csv"))
 	assert.Empty(t, csvFiles)
 }

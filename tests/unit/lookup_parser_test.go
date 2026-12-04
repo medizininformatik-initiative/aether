@@ -414,3 +414,46 @@ func TestLoadLookupTablesRejectsDuplicateURL(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "duplicate profile URL")
 }
+
+func TestLoadLookupFileReturnsTablesAndWarnings(t *testing.T) {
+	view := `{"select": [{"column": [{"name": "c", "path": "id", "type": "string"}]}]}`
+	lookupPath := filepath.Join(t.TempDir(), "lookup.json")
+	require.NoError(t, os.WriteFile(lookupPath, []byte(`[{"url": "https://example.com/Patient", "resourceType": "Patient", "elements": {
+		"Patient.name": {"viewDefinition": `+view+`, "children": ["Patient.other"]},
+		"Patient.other": {"viewDefinition": `+view+`}
+	}}]`), 0o644))
+
+	tables, report, err := services.LoadLookupFile(lookupPath)
+
+	require.NoError(t, err)
+	require.Len(t, tables, 1)
+	assert.Equal(t, "https://example.com/Patient", tables[0].URL)
+	require.Len(t, report.Warnings, 1)
+	assert.Equal(t, "parent-not-prefix", report.Warnings[0].Code)
+}
+
+func TestLoadLookupTablesReadsObjectForm(t *testing.T) {
+	profiles := `[
+		{
+			"url": "https://example.com/Encounter",
+			"resourceType": "Encounter",
+			"elements": {
+				"Encounter.extension:A": {
+					"children": ["Encounter.extension:A.extension:B"],
+					"viewDefinition": {"forEachOrNull": "extension.where(url = 'A')"}
+				},
+				"Encounter.extension:A.extension:B": {
+					"viewDefinition": {"forEachOrNull": "extension.where(url = 'B')"}
+				}
+			}
+		}
+	]`
+	arrayTables, err := services.LoadLookupTables(writeLookupFile(t, profiles))
+	require.NoError(t, err)
+
+	objectTables, err := services.LoadLookupTables(writeLookupFile(t, wrapProfiles("v1.2.3", profiles)))
+
+	require.NoError(t, err)
+	assert.Equal(t, arrayTables, objectTables)
+	assert.Equal(t, "Encounter.extension:A", objectTables[0].Elements["Encounter.extension:A.extension:B"].Parent)
+}

@@ -5,33 +5,48 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/medizininformatik-initiative/aether/internal/lib/flattenlookup"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 )
 
-// LoadLookupTables loads the lookup tables from a JSON file
-// The file contains an array of LookupTable objects
-// The flattenlookup library validates the raw file, so a file whose children
-// lists form a cycle is rejected here and every loaded table set is safe for
-// the builder. Warning findings are dropped; the pipeline start check reports
-// them.
+// LoadLookupTables loads the lookup tables from a JSON file and drops the
+// report. Use LoadLookupFile to get the report too.
 func LoadLookupTables(path string) ([]models.LookupTable, error) {
+	tables, _, err := LoadLookupFile(path)
+	return tables, err
+}
+
+// LoadLookupFile reads the lookup file once, validates it, and returns its
+// tables and its report. The file is either an array of LookupTable objects
+// or an object with the keys "version" and "profiles", where "profiles" holds
+// that array. The flattenlookup library validates the raw file, so a file
+// whose children lists form a cycle is rejected here and every loaded table
+// set is safe for the builder. If the validation fails, the report still
+// holds the warnings.
+func LoadLookupFile(path string) ([]models.LookupTable, LookupReport, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read lookup file: %w", err)
+		return nil, LookupReport{}, fmt.Errorf("failed to read lookup file: %w", err)
 	}
 
-	if _, err := verifyLookupData(data); err != nil {
-		return nil, err
+	report, err := verifyLookupData(data)
+	if err != nil {
+		return nil, report, err
+	}
+
+	profiles, _, err := flattenlookup.Unwrap(data)
+	if err != nil {
+		return nil, report, fmt.Errorf("failed to parse lookup file: %w", err)
 	}
 
 	var tables []models.LookupTable
-	if err := json.Unmarshal(data, &tables); err != nil {
-		return nil, fmt.Errorf("failed to parse lookup file: %w", err)
+	if err := json.Unmarshal(profiles, &tables); err != nil {
+		return nil, report, fmt.Errorf("failed to parse lookup file: %w", err)
 	}
 
 	NormalizeLookupTables(tables)
 
-	return tables, nil
+	return tables, report, nil
 }
 
 // NormalizeLookupTables derives every Parent link from the Children lists.

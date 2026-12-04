@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,10 +19,18 @@ import (
 
 const preflightLookup = `[
 	{
-		"url": "https://example.com/StructureDefinition/TestProfile",
-		"resourceType": "Patient",
+		"url": "https://www.medizininformatik-initiative.de/fhir/core/modul-diagnose/StructureDefinition/Diagnose",
+		"resourceType": "Condition",
 		"elements": {
-			"Patient.name": {"viewDefinition": {"select": [{"column": [{"name": "family", "path": "name.family", "type": "string"}]}]}}
+			"Condition.code": {"viewDefinition": {"select": [{"column": [{"name": "c", "path": "id", "type": "string"}]}]}},
+			"Condition.encounter": {"viewDefinition": {"select": [{"column": [{"name": "c", "path": "id", "type": "string"}]}]}}
+		}
+	},
+	{
+		"url": "https://www.medizininformatik-initiative.de/fhir/core/modul-fall/StructureDefinition/KontaktGesundheitseinrichtung",
+		"resourceType": "Encounter",
+		"elements": {
+			"Encounter.hospitalization": {"viewDefinition": {"select": [{"column": [{"name": "c", "path": "id", "type": "string"}]}]}}
 		}
 	}
 ]`
@@ -40,6 +49,14 @@ func preflightConfig(t *testing.T, flattenerURL string, steps ...models.StepName
 	config.Services.Flattening.ServiceURL = flattenerURL
 	config.Retry = models.RetryConfig{MaxAttempts: 1, InitialBackoffMs: 1, MaxBackoffMs: 1}
 	return &config
+}
+
+// useMismatchingLookup replaces the lookup file with one that lacks the
+// profiles of the CRTDL fixture.
+func useMismatchingLookup(t *testing.T, config *models.ProjectConfig) {
+	t.Helper()
+	lookup := `[{"url": "https://example.com/StructureDefinition/TestProfile", "resourceType": "Patient", "elements": {"Patient.name": {"viewDefinition": {"select": [{"column": [{"name": "family", "path": "name.family", "type": "string"}]}]}}}}]`
+	require.NoError(t, os.WriteFile(config.Services.Flattening.LookupPath, []byte(lookup), 0o644))
 }
 
 func metadataServer(t *testing.T, status int, requests *atomic.Int32) *httptest.Server {
@@ -127,4 +144,175 @@ func TestPreflightStart_FailsWhenFlattenerURLIsMissing(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "flattener check failed")
 	assert.Contains(t, err.Error(), "service_url")
+}
+
+func TestPreflightStart_FailsWhenCRTDLDoesNotMatchLookup(t *testing.T) {
+	var requests atomic.Int32
+	server := metadataServer(t, http.StatusOK, &requests)
+	config := preflightConfig(t, server.URL, models.StepLocalImport, models.StepFlattening)
+	useMismatchingLookup(t, config)
+
+	_, err := preflightStart(config, startCRTDLFixture, lib.NewLogger(lib.LogLevelError))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CRTDL does not match the lookup file")
+	assert.Contains(t, err.Error(), "modul-diagnose/StructureDefinition/Diagnose")
+	assert.Equal(t, int32(0), requests.Load())
+}
+
+func TestPreflightStart_DoesNotCheckCRTDLAgainstLookupWhenFlatteningDisabled(t *testing.T) {
+	config := preflightConfig(t, "", models.StepLocalImport)
+	useMismatchingLookup(t, config)
+
+	_, err := preflightStart(config, startCRTDLFixture, lib.NewLogger(lib.LogLevelError))
+
+	require.NoError(t, err)
+}
+
+func TestRunPipelineStart_CRTDLMismatchStopsBeforeJobDirectoryExists(t *testing.T) {
+	startFlags(t, "", "", false)
+	var requests atomic.Int32
+	server := metadataServer(t, http.StatusOK, &requests)
+	config := preflightConfig(t, server.URL, models.StepLocalImport, models.StepFlattening)
+	useMismatchingLookup(t, config)
+	configPath, jobsDir := writeStartConfig(t, "pipeline:\n  enabled_steps:\n    - local_import\n    - flattening\nservices:\n  flattening:\n    lookup_path: \""+
+		config.Services.Flattening.LookupPath+"\"\n    service_url: \""+server.URL+"\"\n")
+
+	err := runPipelineStart(pipelineStartCmd, []string{configPath, startCRTDLFixture, writeImportDir(t)})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CRTDL does not match the lookup file")
+	entries, readErr := os.ReadDir(jobsDir)
+	if readErr == nil {
+		assert.Empty(t, entries)
+	}
+}
+
+func TestPreflightStart_FailsWhenLookupFileIsMissing(t *testing.T) {
+	config := preflightConfig(t, "", models.StepLocalImport, models.StepFlattening)
+	config.Services.Flattening.LookupPath = filepath.Join(t.TempDir(), "missing.json")
+
+	_, err := preflightStart(config, startCRTDLFixture, lib.NewLogger(lib.LogLevelError))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "lookup file check failed")
+}
+
+func TestPreflightStart_FailsWhenCRTDLFileIsMissing(t *testing.T) {
+	config := preflightConfig(t, "", models.StepLocalImport)
+
+	_, err := preflightStart(config, filepath.Join(t.TempDir(), "missing.json"), lib.NewLogger(lib.LogLevelError))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CRTDL check failed")
+}
+
+func TestPreflightStart_FailsWhenServiceIsUnreachable(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	closedURL := server.URL
+	server.Close()
+	config := preflightConfig(t, "", models.StepLocalImport, models.StepDIMP)
+	config.Services.DIMP.URL = closedURL
+
+	_, err := preflightStart(config, startCRTDLFixture, lib.NewLogger(lib.LogLevelError))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "service connectivity check failed")
+}
+
+// The object form of the lookup file must give the same tables to the CRTDL
+// check as the array form, and the version must reach the caller.
+func TestPreflightStart_ChecksCRTDLAgainstObjectFormLookup(t *testing.T) {
+	var requests atomic.Int32
+	server := metadataServer(t, http.StatusOK, &requests)
+	config := preflightConfig(t, server.URL, models.StepLocalImport, models.StepFlattening)
+	objectForm := `{"version": "v2.0.0", "profiles": ` + preflightLookup + `}`
+	require.NoError(t, os.WriteFile(config.Services.Flattening.LookupPath, []byte(objectForm), 0o644))
+
+	report, err := preflightStart(config, startCRTDLFixture, lib.NewLogger(lib.LogLevelError))
+
+	require.NoError(t, err)
+	assert.Equal(t, "v2.0.0", report.Version)
+}
+
+const preflightDiagnoseURL = "https://www.medizininformatik-initiative.de/fhir/core/modul-diagnose/StructureDefinition/Diagnose"
+
+func TestPreflightStart_ChecksEnrichedCRTDLAgainstLookup(t *testing.T) {
+	config := preflightConfig(t, "", models.StepLocalImport, models.StepFlattening)
+	config.Services.CRTDLPreprocessing = models.CRTDLPreprocessingConfig{
+		Enabled: true,
+		Enrichments: []models.GroupEnrichment{{
+			GroupReference:  preflightDiagnoseURL,
+			AttributesToAdd: []models.EnrichmentAttribute{{AttributeRef: "Condition.enriched"}},
+		}},
+	}
+
+	_, err := preflightStart(config, startCRTDLFixture, lib.NewLogger(lib.LogLevelError))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CRTDL does not match the lookup file")
+	assert.Contains(t, err.Error(), "Condition.enriched")
+}
+
+func TestPreflightStart_ChecksGroupThatEnrichmentCreates(t *testing.T) {
+	const newProfile = "https://example.com/StructureDefinition/CreatedProfile"
+	config := preflightConfig(t, "", models.StepLocalImport, models.StepFlattening)
+	config.Services.CRTDLPreprocessing = models.CRTDLPreprocessingConfig{
+		Enabled: true,
+		Enrichments: []models.GroupEnrichment{{
+			GroupReference:    newProfile,
+			CreateIfNotExists: &models.CreateGroupConfig{GroupName: "Created"},
+			AttributesToAdd:   []models.EnrichmentAttribute{{AttributeRef: "Condition.code"}},
+		}},
+	}
+
+	_, err := preflightStart(config, startCRTDLFixture, lib.NewLogger(lib.LogLevelError))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CRTDL does not match the lookup file")
+	assert.Contains(t, err.Error(), newProfile)
+}
+
+func TestPreflightStart_LogsLookupWarningsWhenCRTDLDoesNotMatchLookup(t *testing.T) {
+	config := preflightConfig(t, "", models.StepLocalImport, models.StepFlattening)
+	config.Services.Flattening.LookupPath = writeParentMismatchLookup(t)
+	var logOutput bytes.Buffer
+
+	_, err := preflightStart(config, startCRTDLFixture, lib.NewLoggerWithWriter(lib.LogLevelInfo, &logOutput))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CRTDL does not match the lookup file")
+	assert.Contains(t, logOutput.String(), "parent-not-prefix 2")
+}
+
+func TestPreflightStart_ReportsEnrichmentErrorAsPreprocessingProblem(t *testing.T) {
+	config := preflightConfig(t, "", models.StepLocalImport, models.StepFlattening)
+	config.Services.CRTDLPreprocessing = models.CRTDLPreprocessingConfig{
+		Enabled:         true,
+		EnrichmentsPath: filepath.Join(t.TempDir(), "missing-enrichments.json"),
+	}
+
+	_, err := preflightStart(config, startCRTDLFixture, lib.NewLogger(lib.LogLevelError))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "services.crtdl_preprocessing")
+	assert.NotContains(t, err.Error(), "Correct the CRTDL file")
+}
+
+func TestPreflightStart_FailsWhenEnrichmentProducesInvalidCRTDL(t *testing.T) {
+	config := preflightConfig(t, "", models.StepLocalImport, models.StepFlattening)
+	config.Services.CRTDLPreprocessing = models.CRTDLPreprocessingConfig{
+		Enabled: true,
+		Enrichments: []models.GroupEnrichment{{
+			GroupReference:    "https://example.com/StructureDefinition/CreatedProfile",
+			CreateIfNotExists: &models.CreateGroupConfig{GroupName: "TyphusDiagnosis"},
+			AttributesToAdd:   []models.EnrichmentAttribute{{AttributeRef: "Condition.code"}},
+		}},
+	}
+
+	_, err := preflightStart(config, startCRTDLFixture, lib.NewLogger(lib.LogLevelError))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "duplicate-csv-filename")
+	assert.Contains(t, err.Error(), "services.crtdl_preprocessing")
 }

@@ -133,6 +133,92 @@ func TestInstallStopTriggers_RemovalEndsTheStopRequestWatcher(t *testing.T) {
 	assert.Equal(t, models.JobStatusInProgress, jobStatus(t, jobsDir))
 }
 
+func TestStopRequestWatcher_ReportsThatCancelDoesNotDeleteTORCHJob(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	defer server.Close()
+	logger := lib.NewLogger(lib.LogLevelError)
+	job := persistTORCHJob(t, server.URL, logger)
+	job.TORCHJobID = "torch-job-1"
+	job.TORCHExtractionURL = server.URL + "/fhir/__status/torch-job-1"
+	require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
+	exits := make(chan int, 1)
+	stop := watchStopRequests(job.Config.JobsDir, job.JobID, services.NewStopRequestCheck(job.Config.JobsDir, job.JobID), logger,
+		5*time.Millisecond, func(code int) { exits <- code })
+	defer stop()
+
+	out := captureStdout(t, func() {
+		require.NoError(t, services.RequestStop(job.Config.JobsDir, job.JobID))
+		select {
+		case <-exits:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the watcher did not exit")
+		}
+	})
+
+	assert.Contains(t, out, "TORCH job torch-job-1 is cancelled. The cancel does not delete it")
+}
+
+// TORCH answers 409 for a TORCH job in a final state. Such a TORCH job does not
+// run, thus the report must not name it.
+func TestStopRequestWatcher_DoesNotReportEndedTORCHJobAsRunning(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+	}))
+	defer server.Close()
+	logger := lib.NewLogger(lib.LogLevelError)
+	job := persistTORCHJob(t, server.URL, logger)
+	job.TORCHJobID = "torch-job-1"
+	job.TORCHExtractionURL = server.URL + "/fhir/__status/torch-job-1"
+	require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
+	exits := make(chan int, 1)
+	stop := watchStopRequests(job.Config.JobsDir, job.JobID, services.NewStopRequestCheck(job.Config.JobsDir, job.JobID), logger,
+		5*time.Millisecond, func(code int) { exits <- code })
+	defer stop()
+
+	out := captureStdout(t, func() {
+		require.NoError(t, services.RequestStop(job.Config.JobsDir, job.JobID))
+		select {
+		case <-exits:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the watcher did not exit")
+		}
+	})
+
+	assert.Contains(t, out, "Continue it with")
+	assert.NotContains(t, out, "still runs")
+}
+
+// A cancelled TORCH job does not run, also if the state file keeps its handle.
+func TestStopRequestWatcher_DoesNotReportCancelledTORCHJobWithStaleHandle(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	defer server.Close()
+	logger := lib.NewLogger(lib.LogLevelError)
+	job := persistTORCHJob(t, server.URL, logger)
+	job.TORCHJobID = "torch-job-1"
+	job.TORCHExtractionURL = server.URL + "/fhir/__status/torch-job-1"
+	require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
+	failStateWriteOnNth(t, 2) // the stop is the first write, the removal of the handle the second
+	exits := make(chan int, 1)
+	stop := watchStopRequests(job.Config.JobsDir, job.JobID, services.NewStopRequestCheck(job.Config.JobsDir, job.JobID), logger,
+		5*time.Millisecond, func(code int) { exits <- code })
+	defer stop()
+
+	out := captureStdout(t, func() {
+		require.NoError(t, services.RequestStop(job.Config.JobsDir, job.JobID))
+		select {
+		case <-exits:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the watcher did not exit")
+		}
+	})
+
+	stored, err := pipeline.LoadJob(job.Config.JobsDir, job.JobID)
+	require.NoError(t, err)
+	assert.Equal(t, models.JobStatusStopped, stored.Status)
+	assert.Equal(t, "torch-job-1", stored.TORCHJobID)
+	assert.NotContains(t, out, "still runs")
+}
+
 func TestStopRequestWatcher_StopsJobAndExitsWhenTORCHCancelFails(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -148,15 +234,18 @@ func TestStopRequestWatcher_StopsJobAndExitsWhenTORCHCancelFails(t *testing.T) {
 		5*time.Millisecond, func(code int) { exits <- code })
 	defer stop()
 
-	require.NoError(t, services.RequestStop(job.Config.JobsDir, job.JobID))
+	out := captureStdout(t, func() {
+		require.NoError(t, services.RequestStop(job.Config.JobsDir, job.JobID))
+		select {
+		case code := <-exits:
+			assert.Equal(t, 143, code)
+		case <-time.After(5 * time.Second):
+			t.Fatal("the watcher did not exit")
+		}
+	})
 
-	select {
-	case code := <-exits:
-		assert.Equal(t, 143, code)
-	case <-time.After(5 * time.Second):
-		t.Fatal("the watcher did not exit")
-	}
 	stored, err := pipeline.LoadJob(job.Config.JobsDir, job.JobID)
 	require.NoError(t, err)
 	assert.Equal(t, models.JobStatusStopped, stored.Status)
+	assert.Contains(t, out, "TORCH job torch-job-1 still runs on the TORCH server. Cancel it with: aether job stop <config> "+job.JobID)
 }

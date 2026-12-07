@@ -326,6 +326,7 @@ func submitAndPersistTORCHHandle(job *models.PipelineJob, torchClient services.E
 
 	job.TORCHExtractionURL = extractionURL
 	job.TORCHJobID = services.JobIDFromStatusURL(extractionURL)
+	job.CancelledTORCHJobID = ""
 	err = persistSubmittedHandle(job.Config.JobsDir, job)
 	// A stop that came during the submit waits for this ID to cancel the
 	// TORCH job. A later stop finds the handle in the state file.

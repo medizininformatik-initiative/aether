@@ -144,6 +144,9 @@ command cancels that TORCH job on the TORCH server.
 If no process runs the job, the command sets the job status to stopped and
 cancels the TORCH job.
 
+The cancel does not delete the TORCH job. The TORCH server keeps the TORCH job
+and its data on its disk.
+
 A job that is completed or failed cannot be stopped.
 
 Examples:
@@ -347,9 +350,14 @@ func stopJob(
 		if errors.As(err, &ended) {
 			return err
 		}
-		return fmt.Errorf("job %s is stopped, but the TORCH cancel failed: %w", jobID, err)
+		var cancelErr *pipeline.TORCHCancelError
+		if errors.As(err, &cancelErr) {
+			return fmt.Errorf("job %s is stopped, but %w", jobID, err)
+		}
+		return fmt.Errorf("failed to stop job %s: %w", jobID, err)
 	}
 	reportStopped(out, cfgPath, jobID)
+	reportCancelledTORCHJob(out, jobsDir, jobID)
 	return nil
 }
 
@@ -382,6 +390,18 @@ func stopRecorded(jobsDir string, jobID string) bool {
 func reportStopped(out io.Writer, cfgPath string, jobID string) {
 	_, _ = fmt.Fprintf(out, "Job %s stopped\n", jobID)
 	_, _ = fmt.Fprintf(out, "Continue it with: aether pipeline continue %s %s\n", cfgPath, jobID)
+}
+
+// reportCancelledTORCHJob tells that the cancel does not delete the TORCH job.
+// TORCH keeps a cancelled TORCH job and its data until a delete.
+func reportCancelledTORCHJob(out io.Writer, jobsDir string, jobID string) {
+	job, err := pipeline.LoadJob(jobsDir, jobID)
+	if err != nil || job.CancelledTORCHJobID == "" {
+		return
+	}
+	_, _ = fmt.Fprintf(out,
+		"TORCH job %s is cancelled. The cancel does not delete it: the TORCH server keeps the TORCH job and its data.\n",
+		job.CancelledTORCHJobID)
 }
 
 func runJobRun(cmd *cobra.Command, args []string) error {

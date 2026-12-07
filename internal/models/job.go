@@ -4,21 +4,23 @@ import "time"
 
 // PipelineJob represents a single execution of the Data Use Process pipeline
 type PipelineJob struct {
-	JobID              string         `json:"job_id"`
-	CreatedAt          time.Time      `json:"created_at"`
-	UpdatedAt          time.Time      `json:"updated_at"`
-	InputSource        string         `json:"input_source"`                   // Local path, HTTP(S) URL, or CRTDL file
-	InputType          InputType      `json:"input_type"`                     // "local_directory" | "http_url" | "crtdl_file" | "torch_result_url"
-	CRTDLPath          string         `json:"crtdl_path,omitempty"`           // Optional CRTDL file, decoupled from InputSource (see issue #286)
-	TORCHExtractionURL string         `json:"torch_extraction_url,omitempty"` // Content-Location URL for TORCH polling/resume
-	TORCHJobID         string         `json:"torch_job_id,omitempty"`         // TORCH job ID (handle) for re-attaching to an in-flight extraction
-	CurrentStep        string         `json:"current_step"`                   // Current pipeline step
-	Status             JobStatus      `json:"status"`                         // Job execution status
-	Steps              []PipelineStep `json:"steps"`                          // Ordered list of pipeline steps
-	Config             ProjectConfig  `json:"config"`                         // Project configuration snapshot
-	TotalFiles         int            `json:"total_files"`                    // Total FHIR files processed
-	TotalBytes         int64          `json:"total_bytes"`                    // Total data volume in bytes
-	ErrorMessage       string         `json:"error_message,omitempty"`        // Last error if failed
+	JobID               string         `json:"job_id"`
+	CreatedAt           time.Time      `json:"created_at"`
+	UpdatedAt           time.Time      `json:"updated_at"`
+	InputSource         string         `json:"input_source"`                     // Local path, HTTP(S) URL, or CRTDL file
+	InputType           InputType      `json:"input_type"`                       // "local_directory" | "http_url" | "crtdl_file" | "torch_result_url"
+	CRTDLPath           string         `json:"crtdl_path,omitempty"`             // Optional CRTDL file, decoupled from InputSource (see issue #286)
+	TORCHExtractionURL  string         `json:"torch_extraction_url,omitempty"`   // Content-Location URL for TORCH polling/resume
+	TORCHJobID          string         `json:"torch_job_id,omitempty"`           // TORCH job ID (handle) for re-attaching to an in-flight extraction
+	EndedTORCHJobID     string         `json:"ended_torch_job_id,omitempty"`     // TORCH job that is in a final state: TORCH answered its cancel with 409
+	CancelledTORCHJobID string         `json:"cancelled_torch_job_id,omitempty"` // Last TORCH job that aether cancelled; TORCH keeps it and its data
+	CurrentStep         string         `json:"current_step"`                     // Current pipeline step
+	Status              JobStatus      `json:"status"`                           // Job execution status
+	Steps               []PipelineStep `json:"steps"`                            // Ordered list of pipeline steps
+	Config              ProjectConfig  `json:"config"`                           // Project configuration snapshot
+	TotalFiles          int            `json:"total_files"`                      // Total FHIR files processed
+	TotalBytes          int64          `json:"total_bytes"`                      // Total data volume in bytes
+	ErrorMessage        string         `json:"error_message,omitempty"`          // Last error if failed
 }
 
 // InputType defines the source type for FHIR data

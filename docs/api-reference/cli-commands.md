@@ -184,12 +184,22 @@ Aether finds this in two ways:
    again.
    The stop does not cancel the work on the services: a TORCH extraction
    continues on the TORCH server, and `pipeline continue` re-attaches to it.
+   If the job has a TORCH extraction, the stop shows the TORCH job ID and the
+   `aether job stop <config> <job-id>` command that cancels it. A TORCH submit
+   that is in progress at the stop has no handle yet, thus it gets no hint.
 2. If the process dies without a chance to write, for example from SIGKILL, a
    crash, or a power loss, the state file keeps `in_progress`. `job list` and
    `pipeline status` then test the job lock. If no process holds the lock, they
    show the job as `stopped`.
 
 Both commands only read. They do not change the state file in the second case.
+
+After its checks of the services, `pipeline start` warns about each other
+stopped job whose TORCH job can still run. The warning names the job, the TORCH
+job ID, and the commands to continue the job or to cancel the TORCH job. The
+warning does not stop the start. After the cancel, `aether job stop` removes the
+TORCH job ID from the state file, or it records that the TORCH job is in a final
+state. Thus the warning does not show that job again.
 
 A `stopped` job is not terminal. Continue it:
 
@@ -284,19 +294,40 @@ A running process stops a job in any state that is not `completed` or `failed`,
 also a job with the status `waiting` or `pending`.
 
 If the torch step waits for a TORCH job, Aether cancels that TORCH job with
-`POST /fhir/Task/{id}/$cancel`. The cancel sends one request and waits at most
-5 seconds, also for the OAuth2 token. After the process of the job ends, the
+`POST /fhir/Task/{id}/$cancel`. The cancel sends one request, or two after a
+`404` or `409`, and waits at most 5 seconds in total, also for the OAuth2 token. After the process of the job ends, the
 command sends the cancel again, thus it knows the result. If TORCH answers
-`404`, `409` or `410`, the TORCH job does not run, and the cancel counts as
-done. If the cancel fails, the job stays `stopped` and the TORCH job runs until
-it ends. The command then prints an error and exits with a non-zero code.
+`410`, the TORCH job does not exist, and the cancel counts as done. If TORCH
+answers `404`, Aether reads the status URL of the TORCH job. The cancel counts
+as done only if the status URL also answers `404` or `410`, because a TORCH
+server or a proxy without the `$cancel` route also answers `404`. If TORCH
+answers `409`, the TORCH job is completed, failed, or deleted. Then the cancel
+counts as done, and Aether reads the TORCH job status from
+`GET /fhir/Task/{id}`. If the TORCH job failed or was deleted, Aether removes
+the TORCH handle, thus `aether pipeline continue` submits a new extraction.
+In all other cases, the TORCH handle stays, and `aether pipeline continue`
+re-attaches to the TORCH job and downloads a completed result. The state file
+records that the TORCH job does not run, thus `aether pipeline start` does not
+warn about it. If the cancel
+fails, the job stays `stopped` and the TORCH job runs until it ends. The
+command then prints an error and exits with a non-zero code.
+
+::: warning The cancel does not delete the TORCH job
+The cancel only stops the TORCH job. The TORCH server keeps the TORCH job and
+its data on its disk. Aether does not delete them. After a cancel, the command
+shows the ID of the cancelled TORCH job:
+
+```
+TORCH job <torch-job-id> is cancelled. The cancel does not delete it: the TORCH server keeps the TORCH job and its data.
+```
+:::
 
 A job that is `completed` or `failed` cannot be stopped. The command then prints
 an error and exits with a non-zero code. This also applies when the job ends on
 its own while the command waits.
 
-`aether pipeline continue` starts the stopped job again. TORCH answers `410 Gone`
-for the cancelled TORCH job, thus `continue` submits a new extraction.
+`aether pipeline continue` starts the stopped job again. The cancel removed the
+TORCH handle from the state file, thus `continue` submits a new extraction.
 
 **Examples:**
 ```bash

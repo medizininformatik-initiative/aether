@@ -30,13 +30,25 @@ func installStopHandler(jobsDir string, jobID string, logger *lib.Logger) func()
 		if err := pipeline.MarkJobStopped(jobsDir, jobID); err != nil {
 			logger.Error("Failed to record stopped job state", "job_id", jobID, "error", err)
 		}
-		fmt.Printf("Continue it with: aether pipeline continue <config> %s\n", jobID)
+		runningTORCHJobID, _ := pipeline.RunningTORCHJobID(jobsDir, jobID)
+		reportStop(os.Stdout, jobID, runningTORCHJobID)
 		_ = logger.Close()
 		os.Exit(exitCodeForSignal(sig))
 	})
 	return func() {
 		signal.Stop(ch)
 		remove()
+	}
+}
+
+// reportStop tells the user how to go on after a stop. The process does not
+// know the config path, thus the commands keep the placeholder <config>. A TORCH
+// job that the stop did not cancel continues on the server, thus the report
+// names it. An empty torchJobID tells that no TORCH job runs.
+func reportStop(out io.Writer, jobID string, torchJobID string) {
+	_, _ = fmt.Fprintf(out, "Continue it with: aether pipeline continue <config> %s\n", jobID)
+	if torchJobID != "" {
+		_, _ = fmt.Fprintf(out, "TORCH job %s still runs on the TORCH server. Cancel it with: aether job stop <config> %s\n", torchJobID, jobID)
 	}
 }
 

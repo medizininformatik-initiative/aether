@@ -143,6 +143,7 @@ services:
 services:
   validation:
     url: "http://your-validator:8080/fhir"
+    timeout: 5m          # Timeout of one request
     fail_on_error: true  # false to continue pipeline despite validation errors
 ```
 

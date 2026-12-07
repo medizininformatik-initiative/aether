@@ -17,6 +17,7 @@ services:
     url: "http://your-validator:8080/fhir"
     max_concurrent_requests: 4
     bundle_chunk_size_mb: 10
+    timeout: 5m
     fail_on_error: true
 
 pipeline:
@@ -33,6 +34,7 @@ pipeline:
 | `url` | string | - | Validation service URL (required) |
 | `max_concurrent_requests` | int | 4 | Concurrent validation requests |
 | `bundle_chunk_size_mb` | int | 10 | Bundle chunk size for batching resources (MB) |
+| `timeout` | duration | 5m | Time limit for one validation request |
 | `fail_on_error` | bool | true | Stop pipeline when validation finds data quality errors |
 
 ## Error Behavior
@@ -57,6 +59,16 @@ Resources are chunked into FHIR collection Bundles before sending to the validat
 - Resources exceeding the chunk threshold are isolated into their own single-entry chunks
 - Chunks are validated concurrently (up to `max_concurrent_requests`)
 - Each chunk includes `fullUrl` on all entries as required by FHIR R4
+
+## Large Bundles
+
+A Bundle larger than `bundle_chunk_size_mb` goes to the validator alone. A smaller chunk size does not split it.
+
+If the validator needs more time than `timeout`, the request fails with "context deadline exceeded". aether retries the request by the `retry` settings. The timeout applies to each attempt.
+
+The validator can continue to work on a request after aether stops it. Each retry thus adds load on the validator, up to `max_concurrent_requests` requests at the same time.
+
+For large Bundles, increase `timeout`. Also think about a lower `max_concurrent_requests`.
 
 ## Output
 

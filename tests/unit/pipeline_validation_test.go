@@ -407,6 +407,37 @@ func TestExecuteValidationStep_HTTPError(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to validate")
 }
 
+// The step must give the configured timeout to the validation client, so a slow
+// validator stops the request after services.validation.timeout.
+func TestValidationStep_UsesConfiguredTimeout(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	defer close(release)
+
+	tmpDir := t.TempDir()
+	job := createValidationTestJob(server.URL)
+	job.Config.Services.Validation.Timeout = 50 * time.Millisecond
+	job.Config.Retry.MaxAttempts = 1
+	logger := createValidationTestLogger()
+
+	importDir := filepath.Join(tmpDir, "import")
+	require.NoError(t, os.MkdirAll(importDir, 0755))
+	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
+		{"resourceType": "Patient", "id": "p1"},
+	})
+
+	start := time.Now()
+	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to validate")
+	assert.Less(t, time.Since(start), 5*time.Second,
+		"the step must stop at the configured timeout, not at the default")
+}
+
 // TestExecuteValidationStep_MultipleFiles validates multiple NDJSON files
 func TestExecuteValidationStep_MultipleFiles(t *testing.T) {
 	server := createMockBundleValidationServer(true)

@@ -262,6 +262,11 @@ services:
     # Bundle chunk size in MB for batching resources (default: 10)
     bundle_chunk_size_mb: 10
 
+    # Timeout of one validation request
+    # Increase it if the validator needs more time for a large Bundle
+    # Default: 5m
+    timeout: 5m
+
     # Stop the pipeline when validation finds data quality errors (default: true)
     # When true: pipeline stops after validation completes with errors
     # When false: validation reports are written but the pipeline continues

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
@@ -57,7 +56,7 @@ func (validationStep) Run(ctx *StepContext) (StepResult, error) {
 		return StepResult{}, fmt.Errorf("validation service URL not configured")
 	}
 
-	httpClient := services.NewHTTPClient(30*time.Second, job.Config.Retry, job.Config.TLS, logger)
+	httpClient := services.NewHTTPClient(job.Config.Services.Validation.RequestTimeout(), job.Config.Retry, job.Config.TLS, logger)
 	validationClient := resourceValidatorFactory(job.Config.Services.Validation.URL, httpClient, logger)
 
 	inputDir := ctx.Layout.InputDir(stepName)

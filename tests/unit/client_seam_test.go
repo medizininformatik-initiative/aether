@@ -132,7 +132,7 @@ func TestValidationStep_UsesFakeValidator(t *testing.T) {
 	assert.NotEmpty(t, mock.Calls, "step must call the injected fake validator")
 }
 
-func TestValidationStep_GivesValidatorHTTPClientWith30SecondTimeout(t *testing.T) {
+func TestValidationStep_GivesValidatorHTTPClientTheConfiguredTimeout(t *testing.T) {
 	var gotClient *services.HTTPClient
 	pipeline.SetResourceValidatorFactoryForTesting(func(_ string, httpClient *services.HTTPClient, _ *lib.Logger) services.ResourceValidator {
 		gotClient = httpClient
@@ -142,6 +142,7 @@ func TestValidationStep_GivesValidatorHTTPClientWith30SecondTimeout(t *testing.T
 
 	tmpDir := t.TempDir()
 	job := createValidationTestJob("http://unused-by-fake")
+	job.Config.Services.Validation.Timeout = 7 * time.Minute
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
@@ -150,7 +151,7 @@ func TestValidationStep_GivesValidatorHTTPClientWith30SecondTimeout(t *testing.T
 
 	require.NoError(t, runPipelineStep(models.StepValidation, job, tmpDir, createValidationTestLogger()))
 	require.NotNil(t, gotClient)
-	assert.Equal(t, 30*time.Second, gotClient.Timeout())
+	assert.Equal(t, 7*time.Minute, gotClient.Timeout())
 }
 
 // TestImportStep_TorchExtraction_UsesFakeExtractor drives the TORCH import path

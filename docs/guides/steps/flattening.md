@@ -79,6 +79,21 @@ against the flatten-lookup schema and the cross-references between elements
 with a message that names each defect. Warning findings go to the log, and the
 pipeline continues.
 
+aether also checks the CRTDL against the lookup file. The check uses the
+effective CRTDL, which includes the attributes and groups that CRTDL
+preprocessing adds. Each `groupReference` must be a profile URL in the lookup
+file. Each `attributeRef` must be an element ID of the table of its group. The
+check runs at `aether pipeline start`, at `aether pipeline continue` when the
+flattening step is not completed, and in the flattening step. A mismatch is an
+error. The message names each missing profile and each missing attribute.
+
+The check does not make an exception for the attributes that CRTDL
+preprocessing adds. If an enrichment adds
+`Patient.identifier:PseudonymisierterIdentifier`, the table of the profile in
+the lookup file must contain this element ID. The element `Patient.identifier`
+alone is not sufficient. Before you enable flattening together with CRTDL
+preprocessing, make sure that the lookup file contains each added attribute.
+
 ## How it Works
 
 Flattening parses the CRTDL to extract attribute groups, builds a ViewDefinition

@@ -370,6 +370,8 @@ services:
 | `enrichments_path` | string | - | Path to external JSON enrichment file |
 | `enrichments` | list | - | Inline enrichment rules (mutually exclusive with `enrichments_path`) |
 
+If the flattening step is enabled, the lookup file must contain each attribute that an enrichment adds. Each added `attributeRef` must be an element ID of the table of its group, also a slice such as `Patient.identifier:PseudonymisierterIdentifier`. If an added attribute is not in the lookup file, `aether pipeline start` stops with an error. See [Lookup File Validation](../guides/steps/flattening.md#lookup-file-validation).
+
 **Enrichment rule options:**
 
 | Option | Type | Description |

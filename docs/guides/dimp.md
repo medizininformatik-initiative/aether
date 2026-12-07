@@ -74,6 +74,8 @@ The `create_if_not_exists` option creates the group in the CRTDL if it doesn't a
 
 Enrichment rules can also be loaded from an external JSON file. See [CRTDL Preprocessing](../api-reference/config-reference.md#crtdl-preprocessing) in the configuration reference for details.
 
+If the flattening step is enabled, the lookup file must contain each attribute that an enrichment adds. Each added `attributeRef` must be an element ID of the table of its group, also a slice such as `Patient.identifier:PseudonymisierterIdentifier`. If an added attribute is not in the lookup file, `aether pipeline start` stops with an error. See [Lookup File Validation](./steps/flattening.md#lookup-file-validation).
+
 ### Linked Groups
 
 An added attribute can link other attribute groups with `linked_groups`. Give the

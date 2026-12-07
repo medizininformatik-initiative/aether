@@ -146,7 +146,7 @@ func TestRunPipelineStart_ReturnsStepFailure(t *testing.T) {
 func TestRunPipelineStart_WritesLookupWarningLocationsToJobLog(t *testing.T) {
 	startFlags(t, "", "", false)
 	verbose = false
-	lookupPath := writeParentMismatchLookup(t)
+	lookupPath := writeCRTDLParentMismatchLookup(t)
 	var probes atomic.Int32
 	flattener := metadataServer(t, http.StatusOK, &probes)
 	configPath, jobsDir := writeStartConfig(t, "pipeline:\n  enabled_steps:\n    - local_import\n    - wait\n    - flattening\n"+
@@ -158,7 +158,35 @@ func TestRunPipelineStart_WritesLookupWarningLocationsToJobLog(t *testing.T) {
 	jobLog, err := os.ReadFile(services.GetJobLogFilePath(jobsDir, job.JobID))
 	require.NoError(t, err)
 	assert.Contains(t, string(jobLog), "parent-not-prefix 2")
-	assert.Contains(t, string(jobLog), "Patient.other")
+	assert.Contains(t, string(jobLog), "Condition.other")
+}
+
+// writeCRTDLParentMismatchLookup writes a lookup file that covers the CRTDL
+// fixture and has two parent-not-prefix findings: "Condition.other" and
+// "Condition.extra" do not extend "Condition.code".
+func writeCRTDLParentMismatchLookup(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "flatten-lookup.json")
+	require.NoError(t, os.WriteFile(path, []byte(`[
+		{
+			"url": "https://www.medizininformatik-initiative.de/fhir/core/modul-diagnose/StructureDefinition/Diagnose",
+			"resourceType": "Condition",
+			"elements": {
+				"Condition.code": {"viewDefinition": `+testViewDefinition+`, "children": ["Condition.other", "Condition.extra"]},
+				"Condition.other": {"viewDefinition": `+testViewDefinition+`},
+				"Condition.extra": {"viewDefinition": `+testViewDefinition+`},
+				"Condition.encounter": {"viewDefinition": `+testViewDefinition+`}
+			}
+		},
+		{
+			"url": "https://www.medizininformatik-initiative.de/fhir/core/modul-fall/StructureDefinition/KontaktGesundheitseinrichtung",
+			"resourceType": "Encounter",
+			"elements": {
+				"Encounter.hospitalization": {"viewDefinition": `+testViewDefinition+`}
+			}
+		}
+	]`), 0o644))
+	return path
 }
 
 func TestRunPipelineStart_StopsBeforeJobWhenTORCHIsWrongServer(t *testing.T) {

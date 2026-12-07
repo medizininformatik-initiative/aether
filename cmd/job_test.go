@@ -387,3 +387,42 @@ func TestExecuteStepManually_CompletingLastStepFlipsJobToCompleted(t *testing.T)
 	require.NoError(t, loadErr)
 	assert.Equal(t, models.JobStatusCompleted, persisted.Status)
 }
+
+// TestExecuteStepManually_FailedStepFailsJob covers the failure path: a step error
+// marks the job failed, saves it and names the step in the returned error.
+func TestExecuteStepManually_FailedStepFailsJob(t *testing.T) {
+	jobsDir := t.TempDir()
+	jobID := "550e8400-e29b-41d4-a716-446655440000"
+	importDir := filepath.Join(jobsDir, jobID, "import")
+	require.NoError(t, os.MkdirAll(importDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(importDir, "patients.ndjson"),
+		[]byte(`{"resourceType":"Patient","id":"p1"}`+"\n"), 0o644))
+
+	steps := []models.StepName{models.StepLocalImport, models.StepDIMP}
+	config := &models.ProjectConfig{
+		JobsDir:  jobsDir,
+		Pipeline: models.PipelineConfig{EnabledSteps: steps},
+		Services: models.ServiceConfig{DIMP: models.DIMPConfig{URL: "http://127.0.0.1:1", BundleSplitThresholdMB: 10}},
+		Retry:    models.RetryConfig{MaxAttempts: 1, InitialBackoffMs: 1, MaxBackoffMs: 1},
+	}
+	job := &models.PipelineJob{
+		JobID:       jobID,
+		Status:      models.JobStatusInProgress,
+		InputSource: importDir,
+		InputType:   models.InputTypeLocal,
+		CurrentStep: string(models.StepDIMP),
+		Steps:       models.InitializeSteps(steps),
+		Config:      *config,
+	}
+	imp, _ := models.GetStepByName(*job, models.StepLocalImport)
+	withImport := models.ReplaceStep(*job, models.CompleteStep(imp, 1, 0))
+	job = &withImport
+
+	err := executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), false)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "dimp step failed")
+	persisted, loadErr := pipeline.LoadJob(jobsDir, jobID)
+	require.NoError(t, loadErr)
+	assert.Equal(t, models.JobStatusFailed, persisted.Status)
+}

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -12,6 +11,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
+	"github.com/medizininformatik-initiative/aether/internal/preflight"
 	"github.com/medizininformatik-initiative/aether/internal/services"
 )
 
@@ -182,88 +182,12 @@ func init() {
 	pipelineContinueCmd.Flags().BoolVar(&noProgress, "no-progress", false, "Disable progress indicators")
 }
 
-// checkFlatteningLookup validates the flatten-lookup file before the first
-// step starts, so a defective file stops the job before hours of extraction.
-// The check runs only when the flattening step is enabled. It returns the
-// loaded tables for the CRTDL check. It returns the report also with an
-// error, and does not log it.
-func checkFlatteningLookup(config *models.ProjectConfig) ([]models.LookupTable, services.LookupReport, error) {
-	if !config.Pipeline.IsStepEnabled(models.StepFlattening) {
-		return nil, services.LookupReport{}, nil
-	}
-	tables, report, err := services.LoadLookupFile(config.Services.Flattening.LookupPath)
-	if err != nil {
-		return nil, report, fmt.Errorf("lookup file check failed: %w\n\nCorrect the file at services.flattening.lookup_path before you start the pipeline", err)
-	}
-	return tables, report, nil
-}
-
-// verifyFlatteningLookup runs checkFlatteningLookup and logs the report at
-// once.
-func verifyFlatteningLookup(config *models.ProjectConfig, logger *lib.Logger) ([]models.LookupTable, error) {
-	tables, report, err := checkFlatteningLookup(config)
-	logLookupReport(report, logger)
-	return tables, err
-}
-
 // commandLogLevel gives the console log level that --verbose selects.
 func commandLogLevel() lib.LogLevel {
 	if verbose {
 		return lib.LogLevelDebug
 	}
 	return lib.LogLevelInfo
-}
-
-// logLookupReport writes one INFO line with the version of the lookup file, if
-// it has one. Then it writes one WARN line with the count per code. The
-// locations can fill many kilobytes, so they go to DEBUG only.
-func logLookupReport(report services.LookupReport, logger *lib.Logger) {
-	if report.Version != "" {
-		logger.Info("Lookup file version", "version", report.Version)
-	}
-	warnings := report.Warnings
-	if len(warnings) == 0 {
-		return
-	}
-	counts := make([]any, 0, 2*len(warnings))
-	for _, warning := range warnings {
-		counts = append(counts, warning.Code, warning.Count)
-	}
-	logger.Warn("Lookup file has warning findings (use --verbose to see them)", counts...)
-	for _, warning := range warnings {
-		logger.Debug("Lookup file finding", "code", warning.Code, "locations", warning.Locations)
-	}
-}
-
-// verifyFlatteningLookupForJob applies the lookup file check to a resumed job.
-// A flattening step that is already complete does not need the file, so a
-// missing or changed file does not block the continue. It returns the loaded
-// tables, or nil when the flattening step is not pending.
-func verifyFlatteningLookupForJob(job *models.PipelineJob, logger *lib.Logger) ([]models.LookupTable, error) {
-	if flatteningPending(job) {
-		return verifyFlatteningLookup(&job.Config, logger)
-	}
-	return nil, nil
-}
-
-// flatteningPending reports whether the job has a flattening step that is not
-// completed.
-func flatteningPending(job *models.PipelineJob) bool {
-	step, ok := models.GetStepByName(*job, models.StepFlattening)
-	return ok && step.Status != models.StepStatusCompleted
-}
-
-// checkJobCRTDLAgainstLookup checks the prepared CRTDL of a resumed job against
-// the lookup tables. A completed flattening step does not need either file.
-func checkJobCRTDLAgainstLookup(job *models.PipelineJob, tables []models.LookupTable) error {
-	if !flatteningPending(job) || job.CRTDLPath == "" {
-		return nil
-	}
-	doc, err := services.ParseCRTDL(job.CRTDLPath)
-	if err != nil {
-		return fmt.Errorf("failed to parse CRTDL: %w", err)
-	}
-	return services.CheckCRTDLAgainstLookup(doc, tables)
 }
 
 func runPipelineStart(cmd *cobra.Command, args []string) error {
@@ -280,8 +204,10 @@ func runPipelineStart(cmd *cobra.Command, args []string) error {
 	logger := lib.NewLogger(commandLogLevel())
 	defer func() { _ = logger.Close() }()
 
-	lookupReport, err := preflightStart(config, crtdlPath, logger)
+	res, err := preflight.Run(preflight.ForStart(*config, crtdlPath))
 	if err != nil {
+		// The report can explain the failure, and no job.log exists yet.
+		preflight.LogLookupReport(res.LookupReport, logger)
 		return err
 	}
 	warnUnattendedExtractions(os.Stdout, config.JobsDir, args[0], logger)
@@ -292,7 +218,7 @@ func runPipelineStart(cmd *cobra.Command, args []string) error {
 	}
 	// The lookup report is logged after job.log is attached, so job.log
 	// keeps the locations also without --verbose.
-	logLookupReport(lookupReport, logger)
+	preflight.LogLookupReport(res.LookupReport, logger)
 	return runStartJob(config, job, logger)
 }
 
@@ -383,108 +309,6 @@ func validateLocalImportSource(config *models.ProjectConfig, inputSource string)
 		return nil
 	}
 	return fmt.Errorf("local_import step enabled but no directory specified\n\nProvide directory via:\n  1. Positional: aether pipeline start <config> <crtdl> /path/to/data\n  2. --dir flag: aether pipeline start <config> <crtdl> --dir /path/to/data\n  3. Config file: services.local_import.dir in aether.yaml")
-}
-
-// checkEffectiveCRTDLAgainstLookup builds the CRTDL as the pipeline steps will
-// use it, with the enrichments applied, and verifies it. If the flattening
-// step is enabled, it also checks the CRTDL against the lookup tables. It
-// writes no file.
-func checkEffectiveCRTDLAgainstLookup(config *models.ProjectConfig, crtdlPath string, tables []models.LookupTable) error {
-	doc, err := pipeline.EffectiveCRTDL(*config, crtdlPath)
-	if errors.Is(err, pipeline.ErrEnrichment) {
-		return fmt.Errorf("%w\n\nCorrect services.crtdl_preprocessing before you start the pipeline", err)
-	}
-	if err != nil {
-		return crtdlCheckError(err)
-	}
-	if !config.Pipeline.IsStepEnabled(models.StepFlattening) {
-		return nil
-	}
-	return services.CheckCRTDLAgainstLookup(doc, tables)
-}
-
-// crtdlCheckError wraps a CRTDL check error with the advice for the user.
-func crtdlCheckError(err error) error {
-	return fmt.Errorf("CRTDL check failed: %w\n\nCorrect the CRTDL file before you start the pipeline", err)
-}
-
-// preflightStart runs the checks that stop a defective start before the job
-// directory exists and before hours of extraction. It returns the lookup
-// report, so the caller can log it after it attaches job.log. If the
-// check fails, it logs the report at once, because it can explain the
-// failure.
-func preflightStart(config *models.ProjectConfig, crtdlPath string, logger *lib.Logger) (services.LookupReport, error) {
-	lookupTables, lookupReport, err := checkFlatteningLookup(config)
-	if err == nil {
-		err = preflightCRTDLAndServices(config, crtdlPath, lookupTables)
-	}
-	if err != nil {
-		logLookupReport(lookupReport, logger)
-		return services.LookupReport{}, err
-	}
-	return lookupReport, nil
-}
-
-// preflightCRTDLAndServices runs the checks of preflightStart that follow the
-// lookup file check.
-func preflightCRTDLAndServices(config *models.ProjectConfig, crtdlPath string, lookupTables []models.LookupTable) error {
-	if err := services.VerifyCRTDLFile(crtdlPath); err != nil {
-		return crtdlCheckError(err)
-	}
-	if err := checkEffectiveCRTDLAgainstLookup(config, crtdlPath, lookupTables); err != nil {
-		return err
-	}
-	return checkServicesReachable(config)
-}
-
-// checkServicesReachable checks the external services that the enabled steps
-// need.
-func checkServicesReachable(config *models.ProjectConfig) error {
-	fmt.Println("Validating service connectivity...")
-	connectTransport, _ := services.BuildTLSTransport(config.TLS, lib.DefaultLogger)
-	if err := config.ValidateServiceConnectivity(connectTransport); err != nil {
-		return fmt.Errorf("service connectivity check failed: %w\n\nPlease ensure all required services are running and accessible", err)
-	}
-	if err := verifyTORCHServer(config, lib.DefaultLogger); err != nil {
-		return err
-	}
-	if config.Pipeline.IsStepEnabled(models.StepFlattening) {
-		if err := checkFlattener(config, connectTransport); err != nil {
-			return err
-		}
-	}
-	fmt.Println("✓ All required services are reachable")
-	return nil
-}
-
-// verifyTORCHServer reads the TORCH CapabilityStatement, so a wrong base URL or
-// wrong credentials stop the start before the extraction is submitted.
-func verifyTORCHServer(config *models.ProjectConfig, logger *lib.Logger) error {
-	if !config.Pipeline.IsStepEnabled(models.StepTorchImport) {
-		return nil
-	}
-	httpClient := services.NewHTTPClient(config.Services.TORCH.EffectiveRequestTimeout(), config.Retry, config.TLS, logger)
-	torch := services.NewTORCHClient(config.Services.TORCH, httpClient, logger)
-	if err := torch.CheckCapabilityStatement(); err != nil {
-		return fmt.Errorf("%w\n\nCorrect services.torch.base_url and the TORCH credentials before you start the pipeline", err)
-	}
-	return nil
-}
-
-// checkFlattener verifies that the flattener answers. The check needs an HTTP
-// 2xx status from /fhir/metadata and a CapabilityStatement that declares $run.
-// ValidateServiceConnectivity accepts any response, and the models package
-// cannot use the flattener client.
-func checkFlattener(config *models.ProjectConfig, transport *http.Transport) error {
-	if err := config.Services.Flattening.Validate(); err != nil {
-		return fmt.Errorf("flattener check failed: %w\n\nCorrect the services.flattening settings before you start the pipeline", err)
-	}
-	client := services.NewFlattenerClient(config.Services.Flattening, config.Retry, transport, lib.DefaultLogger)
-	if err := client.HealthCheck(); err != nil {
-		return fmt.Errorf("flattener check failed: %w\n\nEnsure that services.flattening.service_url (%s) points to a running fhir-flattener service",
-			err, config.Services.Flattening.ServiceURL)
-	}
-	return nil
 }
 
 func createStartJob(config *models.ProjectConfig, crtdlPath, inputSource string, logger *lib.Logger) (*models.PipelineJob, error) {
@@ -616,7 +440,7 @@ func runPipelineContinue(cmd *cobra.Command, args []string) error {
 	logger := lib.NewLogger(commandLogLevel())
 	defer func() { _ = logger.Close() }()
 
-	job, lookupTables, done, err := loadJobToContinue(config, jobID, logger)
+	job, done, err := loadJobToContinue(config, jobID)
 	if err != nil || done {
 		return err
 	}
@@ -628,7 +452,11 @@ func runPipelineContinue(cmd *cobra.Command, args []string) error {
 	}
 	defer releaseJobLock(lock, logger)
 
-	job, done, err = resumeJobStep(config, job, lookupTables, logger)
+	if err := runJobPreflight(config.JobsDir, jobID, preflight.ForJob(*job), logger); err != nil {
+		return err
+	}
+
+	job, done, err = resumeJobStep(config, job, logger)
 	if err != nil || done {
 		return err
 	}
@@ -640,46 +468,48 @@ func runPipelineContinue(cmd *cobra.Command, args []string) error {
 	return runLoopAndReport(job, logger)
 }
 
+// runJobPreflight attaches the job.log of the job to the logger and runs the
+// preflight. Call it only with the job lock held, because it writes to the
+// job.log.
+func runJobPreflight(jobsDir string, jobID string, in preflight.Input, logger *lib.Logger) error {
+	if err := logger.AttachJobLogFile(services.GetJobLogFilePath(jobsDir, jobID)); err != nil {
+		return fmt.Errorf("failed to attach job log file: %w", err)
+	}
+	res, err := preflight.Run(in)
+	// The report goes to job.log also when a check fails.
+	preflight.LogLookupReport(res.LookupReport, logger)
+	return err
+}
+
 func releaseJobLock(lock *services.JobLock, logger *lib.Logger) {
 	if err := lock.Release(); err != nil {
 		logger.Error("Failed to release job lock", "error", err)
 	}
 }
 
-// loadJobToContinue loads the job and checks that it can continue. It returns
-// the lookup tables when the flattening step is pending. done is true when the
-// job is already completed.
-func loadJobToContinue(config *models.ProjectConfig, jobID string, logger *lib.Logger) (job *models.PipelineJob, lookupTables []models.LookupTable, done bool, err error) {
+// loadJobToContinue loads the job. done is true when the job is already
+// completed.
+func loadJobToContinue(config *models.ProjectConfig, jobID string) (job *models.PipelineJob, done bool, err error) {
 	fmt.Printf("Loading job %s...\n", jobID)
 	job, err = pipeline.LoadJob(config.JobsDir, jobID)
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("failed to load job: %w", err)
-	}
-
-	// Append this run's logs to the job's existing job.log.
-	if err := logger.AttachJobLogFile(services.GetJobLogFilePath(config.JobsDir, jobID)); err != nil {
-		return nil, nil, false, fmt.Errorf("failed to attach job log file: %w", err)
-	}
-
-	lookupTables, err = verifyFlatteningLookupForJob(job, logger)
-	if err != nil {
-		return nil, nil, false, err
+		return nil, false, fmt.Errorf("failed to load job: %w", err)
 	}
 
 	if job.Status == models.JobStatusCompleted {
 		fmt.Println("✓ Job already completed")
-		return job, lookupTables, true, nil
+		return job, true, nil
 	}
 
 	fmt.Printf("Current status: %s\n", services.EffectiveJobStatusText(config.JobsDir, *job))
 	fmt.Printf("Current step: %s\n", job.CurrentStep)
-	return job, lookupTables, false, nil
+	return job, false, nil
 }
 
 // resumeJobStep prepares the job for RunLoop. With the lock held it repairs the
 // CRTDL state and, if the current step is completed, advances to the next step.
 // done is true when no step is left and the job is complete.
-func resumeJobStep(config *models.ProjectConfig, job *models.PipelineJob, lookupTables []models.LookupTable, logger *lib.Logger) (resumed *models.PipelineJob, done bool, err error) {
+func resumeJobStep(config *models.ProjectConfig, job *models.PipelineJob, logger *lib.Logger) (resumed *models.PipelineJob, done bool, err error) {
 	// Idempotent — reconciles state if the original `pipeline start` crashed
 	// between writing the prepared CRTDL and persisting the new CRTDLPath.
 	if err := pipeline.PrepareCRTDL(job, logger); err != nil {
@@ -687,9 +517,6 @@ func resumeJobStep(config *models.ProjectConfig, job *models.PipelineJob, lookup
 	}
 	if err := pipeline.UpdateJob(config.JobsDir, job); err != nil {
 		return nil, false, fmt.Errorf("failed to save job state: %w", err)
-	}
-	if err := checkJobCRTDLAgainstLookup(job, lookupTables); err != nil {
-		return nil, false, err
 	}
 
 	currentStepName := models.StepName(job.CurrentStep)

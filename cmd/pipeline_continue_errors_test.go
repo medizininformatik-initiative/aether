@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,7 +54,7 @@ func TestRunPipelineContinue_ReportsMissingCRTDLSource(t *testing.T) {
 	err := runPipelineContinue(pipelineContinueCmd, []string{configPath, jobID})
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to prepare CRTDL")
+	assert.Contains(t, err.Error(), "CRTDL check failed")
 }
 
 func TestRunPipelineContinue_ReportsNextStepThatIsNotInJob(t *testing.T) {
@@ -137,4 +139,78 @@ func TestRunPipelineContinue_ReportsFailedSaveOfAdvancedJob(t *testing.T) {
 	job, loadErr := pipeline.LoadJob(jobsDir, jobID)
 	require.NoError(t, loadErr)
 	assert.Equal(t, string(models.StepLocalImport), job.CurrentStep)
+}
+
+func TestRunPipelineContinue_IgnoresMissingLookupFileWhenFlatteningIsCompleted(t *testing.T) {
+	configPath, jobsDir, jobID, lookupPath := startFlatteningJob(t)
+	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {
+		setStepStatus(job, models.StepFlattening, models.StepStatusCompleted)
+	})
+	require.NoError(t, os.Remove(lookupPath))
+
+	require.NoError(t, runPipelineContinue(pipelineContinueCmd, []string{configPath, jobID}))
+}
+
+func TestRunPipelineContinue_IgnoresMissingPreparedCRTDLWhenNoRemainingStepReadsIt(t *testing.T) {
+	configPath, jobsDir, jobID := startJobFor(t, localImportWaitConfig)
+	job, err := pipeline.LoadJob(jobsDir, jobID)
+	require.NoError(t, err)
+	require.True(t, pipeline.IsPreparedCRTDL(*job))
+	require.NoError(t, os.Remove(job.CRTDLPath))
+
+	require.NoError(t, runPipelineContinue(pipelineContinueCmd, []string{configPath, jobID}))
+}
+
+func TestRunPipelineContinue_WritesLookupWarningLocationsToJobLog(t *testing.T) {
+	configPath, jobsDir, jobID, lookupPath := startFlatteningJob(t)
+	verbose = false
+	warningLookup, err := os.ReadFile(writeCRTDLParentMismatchLookup(t))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(lookupPath, warningLookup, 0o644))
+
+	require.NoError(t, runPipelineContinue(pipelineContinueCmd, []string{configPath, jobID}))
+
+	jobLog, err := os.ReadFile(services.GetJobLogFilePath(jobsDir, jobID))
+	require.NoError(t, err)
+	assert.Contains(t, string(jobLog), "parent-not-prefix 2")
+	assert.Contains(t, string(jobLog), "Condition.other")
+}
+
+func TestRunPipelineContinue_LeavesJobLogAloneWhenAnotherProcessHoldsJob(t *testing.T) {
+	configPath, jobsDir, jobID, lookupPath := startFlatteningJob(t)
+	warningLookup, err := os.ReadFile(writeCRTDLParentMismatchLookup(t))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(lookupPath, warningLookup, 0o644))
+	logPath := services.GetJobLogFilePath(jobsDir, jobID)
+	before, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	lockJob(t, jobsDir, jobID)
+
+	err = runPipelineContinue(pipelineContinueCmd, []string{configPath, jobID})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cannot continue pipeline")
+	after, readErr := os.ReadFile(logPath)
+	require.NoError(t, readErr)
+	assert.Equal(t, string(before), string(after))
+}
+
+func TestRunPipelineContinue_ChecksServicesOfRemainingSteps(t *testing.T) {
+	configPath, jobsDir, jobID, _ := startFlatteningJob(t)
+	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {
+		job.Config.Services.Flattening.ServiceURL = closedURLForTest(t)
+	})
+
+	err := runPipelineContinue(pipelineContinueCmd, []string{configPath, jobID})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "flattener check failed")
+}
+
+func closedURLForTest(t *testing.T) string {
+	t.Helper()
+	server := httptest.NewServer(http.NotFoundHandler())
+	url := server.URL
+	server.Close()
+	return url
 }

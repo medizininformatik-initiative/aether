@@ -59,6 +59,13 @@ func PrepareCRTDL(job *models.PipelineJob, logger *lib.Logger) error {
 	return saveCRTDL(job, jobDir, "enriched-crtdl.json", enrichedContent, logger)
 }
 
+// IsPreparedCRTDL reports whether the CRTDL of the job is the prepared CRTDL in
+// the job directory.
+func IsPreparedCRTDL(job models.PipelineJob) bool {
+	jobDir := services.GetJobDir(job.Config.JobsDir, job.JobID)
+	return isPreparedCRTDLPath(job.CRTDLPath, jobDir)
+}
+
 // serializeVerifiedCRTDL serializes an enriched document. Enrichment builds a
 // document that the check at pipeline start never saw, so the function verifies
 // it before it becomes the CRTDL that all later steps use.

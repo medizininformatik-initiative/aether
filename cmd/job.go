@@ -14,6 +14,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
+	"github.com/medizininformatik-initiative/aether/internal/preflight"
 	"github.com/medizininformatik-initiative/aether/internal/services"
 )
 
@@ -418,14 +419,23 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Acquire job lock to prevent concurrent execution
-	logger := lib.DefaultLogger
+	if err := refuseCompletedStep(*job, stepName, forceFlag); err != nil {
+		return err
+	}
+
+	logger := lib.NewLogger(commandLogLevel())
+	defer func() { _ = logger.Close() }()
+
 	stopRequested := services.NewStopRequestCheck(config.JobsDir, jobID)
 	lock, err := services.AcquireJobLock(config.JobsDir, jobID, logger)
 	if err != nil {
 		return fmt.Errorf("cannot execute step: %w\n\nAnother process may be working on this job. Wait for it to complete or check its status with 'pipeline status'", err)
 	}
 	defer releaseJobLock(lock, logger)
+
+	if err := runJobPreflight(config.JobsDir, jobID, preflight.ForStep(*job, stepName), logger); err != nil {
+		return err
+	}
 
 	defer installStopTriggers(config.JobsDir, jobID, stopRequested, logger)()
 
@@ -440,8 +450,9 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// loadRunnableJob loads the configuration and the job, and checks that the step
-// is enabled and that its prerequisite step is completed.
+// loadRunnableJob loads the configuration and the job. It checks that the step
+// is enabled, that its prerequisite step is completed and that an import step
+// accepts the input type of the job.
 func loadRunnableJob(cfgPath string, jobID string, stepName models.StepName) (*models.ProjectConfig, *models.PipelineJob, error) {
 	config, err := services.LoadConfig(cfgPath)
 	if err != nil {
@@ -462,6 +473,11 @@ func loadRunnableJob(cfgPath string, jobID string, stepName models.StepName) (*m
 
 	if canRun, prerequisite := models.CanRunStep(*job, stepName); !canRun {
 		return nil, nil, fmt.Errorf("cannot run step '%s': prerequisite step '%s' must be completed first", stepName, prerequisite)
+	}
+	if isImportStep(stepName) {
+		if err := validateImportStepMatchesInput(job, stepName); err != nil {
+			return nil, nil, err
+		}
 	}
 	return config, job, nil
 }
@@ -496,43 +512,25 @@ func isStepEnabledInConfig(config *models.ProjectConfig, stepName models.StepNam
 	return false
 }
 
+// refuseCompletedStep refuses a completed step without --force.
+func refuseCompletedStep(job models.PipelineJob, stepName models.StepName, force bool) error {
+	if s, ok := models.GetStepByName(job, stepName); ok && s.Status == models.StepStatusCompleted && !force {
+		return fmt.Errorf("step '%s' already completed; pass --force to re-run", stepName)
+	}
+	return nil
+}
+
 // executeStepManually runs a single pipeline step through the shared RunStep seam —
 // the same lifecycle the automatic RunLoop uses — keeping job status derived from its
 // steps (see DeriveJobStatus) and recording job-level failure on error.
 func executeStepManually(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, logger *lib.Logger, force bool) error {
-	// A completed step is terminal for the transition gate, so re-running it would
-	// fail an illegal completed->in_progress transition. Without --force, refuse as a
-	// pre-execution guard: nothing runs, so job state is left untouched (not marked
-	// failed) and the error surfaces for a non-zero exit. With --force, reset the step
-	// and every step ordered after it to pending (a re-run invalidates the output later
-	// steps consumed), flip the job to in_progress, and persist now so `pipeline status`
-	// shows the in-flight re-run. The invalidated downstream steps stay pending until
-	// re-run; only the target step runs here.
-	if s, ok := models.GetStepByName(*job, stepName); ok && s.Status == models.StepStatusCompleted {
-		if !force {
-			return fmt.Errorf("step '%s' already completed; pass --force to re-run", stepName)
-		}
-		*job = models.ResetStepAndDownstream(*job, stepName)
-		*job = models.UpdateJobStatus(*job, models.JobStatusInProgress)
-		if err := pipeline.UpdateJob(config.JobsDir, job); err != nil {
-			return fmt.Errorf("failed to save job state: %w", err)
-		}
+	if err := resetCompletedStep(job, stepName, config, force); err != nil {
+		return err
 	}
 
-	ctx := &pipeline.StepContext{
-		Job:          job,
-		Layout:       services.NewJobLayout(config.JobsDir, job.JobID, job.Config.Pipeline.EnabledSteps),
-		Logger:       logger,
-		ShowProgress: true,
-	}
-
-	// Import steps must match the job's input type and take the manual HTTP client;
-	// other steps build their own client internally and ignore ctx.HTTPClient.
-	if isImportStep(stepName) {
-		if err := validateImportStepMatchesInput(job, stepName); err != nil {
-			return err
-		}
-		ctx.HTTPClient = services.NewHTTPClient(30*time.Second, job.Config.Retry, job.Config.TLS, logger)
+	ctx, err := newManualStepContext(job, stepName, config, logger)
+	if err != nil {
+		return err
 	}
 
 	if err := pipeline.RunStep(stepName, ctx); err != nil {
@@ -543,10 +541,53 @@ func executeStepManually(job *models.PipelineJob, stepName models.StepName, conf
 		return fmt.Errorf("%s step failed: %w", stepName, err)
 	}
 
-	// Re-derive job status from its steps: finishing the last step completes the job,
-	// a forced re-run settles back to completed. A job left mid-pipeline stays
-	// in_progress on disk; because no process runs it after this command exits,
-	// EffectiveJobStatus shows it as stopped.
+	return settleJobStatus(job, config)
+}
+
+// resetCompletedStep prepares the re-run of a completed step. A completed step is
+// terminal for the transition gate, so without --force it is refused before
+// anything runs and the job state stays untouched. With --force, the step and every
+// later step go back to pending, because a re-run invalidates the output that later
+// steps used. The job is saved now so that `pipeline status` shows the re-run.
+func resetCompletedStep(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, force bool) error {
+	if s, ok := models.GetStepByName(*job, stepName); !ok || s.Status != models.StepStatusCompleted {
+		return nil
+	}
+	if err := refuseCompletedStep(*job, stepName, force); err != nil {
+		return err
+	}
+	*job = models.ResetStepAndDownstream(*job, stepName)
+	*job = models.UpdateJobStatus(*job, models.JobStatusInProgress)
+	if err := pipeline.UpdateJob(config.JobsDir, job); err != nil {
+		return fmt.Errorf("failed to save job state: %w", err)
+	}
+	return nil
+}
+
+// newManualStepContext builds the step context. An import step must match the
+// input type of the job and takes the manual HTTP client. Other steps build their
+// own client and ignore ctx.HTTPClient.
+func newManualStepContext(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, logger *lib.Logger) (*pipeline.StepContext, error) {
+	ctx := &pipeline.StepContext{
+		Job:          job,
+		Layout:       services.NewJobLayout(config.JobsDir, job.JobID, job.Config.Pipeline.EnabledSteps),
+		Logger:       logger,
+		ShowProgress: true,
+	}
+	if !isImportStep(stepName) {
+		return ctx, nil
+	}
+	if err := validateImportStepMatchesInput(job, stepName); err != nil {
+		return nil, err
+	}
+	ctx.HTTPClient = services.NewHTTPClient(30*time.Second, job.Config.Retry, job.Config.TLS, logger)
+	return ctx, nil
+}
+
+// settleJobStatus derives the job status from its steps. Finishing the last step
+// completes the job. A job left mid-pipeline stays in_progress on disk, and
+// EffectiveJobStatus shows it as stopped because no process runs it.
+func settleJobStatus(job *models.PipelineJob, config *models.ProjectConfig) error {
 	derived := models.DeriveJobStatus(*job)
 	*job = models.UpdateJobStatus(*job, derived)
 	if derived == models.JobStatusCompleted {

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -222,6 +222,22 @@ func TestRunJobRun_RefusesJobThatAnotherProcessHolds(t *testing.T) {
 	assert.Contains(t, err.Error(), "cannot execute step")
 }
 
+func TestRunJobRun_RefusesJobThatAnotherProcessHoldsBeforePreflight(t *testing.T) {
+	configPath, jobsDir, jobID, _ := startFlatteningJob(t)
+	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {
+		setStepStatus(job, models.StepWait, models.StepStatusCompleted)
+		job.Config.Services.Flattening.ServiceURL = closedURLForTest(t)
+		job.Config.Retry = models.RetryConfig{MaxAttempts: 1, InitialBackoffMs: 1, MaxBackoffMs: 1}
+	})
+	lockJob(t, jobsDir, jobID)
+	runStepFlags(t, "flattening", false)
+
+	err := runJobRun(jobRunCmd, []string{configPath, jobID})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cannot execute step")
+}
+
 func TestRunJobRun_RefusesCompletedStepWithoutForce(t *testing.T) {
 	configPath, _, jobID := startJobFor(t, localImportOnlyConfig)
 	runStepFlags(t, "local_import", false)
@@ -260,27 +276,104 @@ func TestRunPipelineContinue_FailsWhenCRTDLDoesNotMatchLookupBeforeFlattening(t 
 	assert.Contains(t, err.Error(), "CRTDL does not match the lookup file")
 }
 
-func TestCheckJobCRTDLAgainstLookup_FailsWhenCRTDLOfPendingFlatteningDoesNotParse(t *testing.T) {
-	crtdlPath := filepath.Join(t.TempDir(), "crtdl.json")
-	require.NoError(t, os.WriteFile(crtdlPath, []byte("{"), 0o600))
-	job := &models.PipelineJob{
-		CRTDLPath: crtdlPath,
-		Steps:     []models.PipelineStep{{Name: models.StepFlattening, Status: models.StepStatusPending}},
-	}
-
-	err := checkJobCRTDLAgainstLookup(job, nil)
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to parse CRTDL")
+// startFlatteningJob runs `pipeline start` for local_import, wait and flattening
+// with a valid lookup file and a flattener that answers. The job pauses at the
+// wait step. It returns the config path, the jobs directory, the job ID and the
+// lookup file.
+func startFlatteningJob(t *testing.T) (string, string, string, string) {
+	t.Helper()
+	var probes atomic.Int32
+	flattener := metadataServer(t, http.StatusOK, &probes)
+	lookupPath := preflightConfig(t, flattener.URL, models.StepFlattening).Services.Flattening.LookupPath
+	startFlags(t, "", "", false)
+	configPath, jobsDir := writeStartConfig(t, "pipeline:\n  enabled_steps:\n    - local_import\n    - wait\n    - flattening\n"+
+		"services:\n  flattening:\n    service_url: \""+flattener.URL+"\"\n    lookup_path: \""+lookupPath+"\"\n")
+	require.NoError(t, runPipelineStart(pipelineStartCmd, []string{configPath, startCRTDLFixture, writeImportDir(t)}))
+	return configPath, jobsDir, loadOnlyJob(t, jobsDir).JobID, lookupPath
 }
 
-func TestCheckJobCRTDLAgainstLookup_SkipsCompletedFlattening(t *testing.T) {
-	job := &models.PipelineJob{
-		CRTDLPath: startCRTDLFixture,
-		Config:    models.DefaultConfig(),
-		Steps:     []models.PipelineStep{{Name: models.StepFlattening, Status: models.StepStatusCompleted}},
-	}
-	job.Config.Services.Flattening.LookupPath = filepath.Join(t.TempDir(), "absent.json")
+func TestRunJobRun_StopsOnBadLookupFileBeforeFlatteningRuns(t *testing.T) {
+	configPath, jobsDir, jobID, lookupPath := startFlatteningJob(t)
+	require.NoError(t, os.WriteFile(lookupPath, []byte("not json"), 0o644))
+	before, err := pipeline.LoadJob(jobsDir, jobID)
+	require.NoError(t, err)
+	runStepFlags(t, "flattening", false)
 
-	assert.NoError(t, checkJobCRTDLAgainstLookup(job, nil))
+	err = runJobRun(jobRunCmd, []string{configPath, jobID})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "lookup file check failed")
+	after, loadErr := pipeline.LoadJob(jobsDir, jobID)
+	require.NoError(t, loadErr)
+	assert.Equal(t, before.Status, after.Status)
+	flattening, found := models.GetStepByName(*after, models.StepFlattening)
+	require.True(t, found)
+	assert.Equal(t, models.StepStatusPending, flattening.Status)
+}
+
+func TestRunJobRun_RefusesCompletedStepBeforePreflight(t *testing.T) {
+	configPath, jobsDir, jobID, lookupPath := startFlatteningJob(t)
+	require.NoError(t, os.WriteFile(lookupPath, []byte("not json"), 0o644))
+	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {
+		setStepStatus(job, models.StepWait, models.StepStatusCompleted)
+		setStepStatus(job, models.StepFlattening, models.StepStatusCompleted)
+	})
+	runStepFlags(t, "flattening", false)
+
+	err := runJobRun(jobRunCmd, []string{configPath, jobID})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "pass --force to re-run")
+}
+
+func TestRunJobRun_RejectsImportStepForOtherInputTypeBeforePreflight(t *testing.T) {
+	configPath, jobsDir, jobID := startJobFor(t, localImportOnlyConfig)
+	torchURL := closedURLForTest(t)
+	require.NoError(t, os.WriteFile(configPath, []byte("pipeline:\n  enabled_steps:\n    - local_import\n    - torch\n"+
+		"services:\n  torch:\n    base_url: \""+torchURL+"\"\n"+
+		"jobs_dir: \""+jobsDir+"\"\n"), 0o644))
+	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {
+		job.Config.Services.TORCH.BaseURL = torchURL
+		job.InputType = models.InputTypeHTTP
+		job.InputSource = "https://example.com/bundle.ndjson"
+	})
+	runStepFlags(t, "torch", true)
+
+	err := runJobRun(jobRunCmd, []string{configPath, jobID})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "does not accept input type")
+}
+
+func TestRunJobRun_WritesLookupWarningLocationsToJobLog(t *testing.T) {
+	configPath, jobsDir, jobID, lookupPath := startFlatteningJob(t)
+	verbose = false
+	warningLookup, err := os.ReadFile(writeCRTDLParentMismatchLookup(t))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(lookupPath, warningLookup, 0o644))
+	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {
+		setStepStatus(job, models.StepWait, models.StepStatusCompleted)
+	})
+	runStepFlags(t, "flattening", false)
+
+	_ = runJobRun(jobRunCmd, []string{configPath, jobID})
+
+	jobLog, err := os.ReadFile(services.GetJobLogFilePath(jobsDir, jobID))
+	require.NoError(t, err)
+	assert.Contains(t, string(jobLog), "parent-not-prefix 2")
+	assert.Contains(t, string(jobLog), "Condition.other")
+}
+
+func TestRunJobRun_RunsStepThatNeedsNoLookupFile(t *testing.T) {
+	configPath, jobsDir, jobID, lookupPath := startFlatteningJob(t)
+	require.NoError(t, os.Remove(lookupPath))
+	runStepFlags(t, "local_import", true)
+
+	require.NoError(t, runJobRun(jobRunCmd, []string{configPath, jobID}))
+
+	job, err := pipeline.LoadJob(jobsDir, jobID)
+	require.NoError(t, err)
+	localImport, found := models.GetStepByName(*job, models.StepLocalImport)
+	require.True(t, found)
+	assert.Equal(t, models.StepStatusCompleted, localImport.Status)
 }

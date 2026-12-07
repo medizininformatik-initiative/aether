@@ -8,6 +8,7 @@ package flattenlookup
 import (
 	"bytes"
 	"errors"
+	"fmt"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -32,6 +33,9 @@ type Finding struct {
 // Result holds all findings for one validated file.
 type Result struct {
 	Findings []Finding
+	// Version is the version of an object-form file. It is empty for the
+	// array form.
+	Version string
 }
 
 // Valid reports whether the file has no error-severity findings.
@@ -87,5 +91,11 @@ func Validate(data []byte, opts ...Option) *Result {
 			Message:  err.Error(),
 		}}}
 	}
-	return &Result{Findings: crossRefFindings(data, cfg)}
+	profiles, version, err := Unwrap(data)
+	if err != nil {
+		// The schema pass accepts only an array or a version-profiles object,
+		// so this cannot happen for input that got this far.
+		panic(fmt.Sprintf("unwrap after schema pass: %v", err))
+	}
+	return &Result{Findings: crossRefFindings(profiles, cfg), Version: version}
 }

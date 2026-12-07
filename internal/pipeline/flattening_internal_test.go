@@ -7,8 +7,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
+	"github.com/medizininformatik-initiative/aether/internal/services"
 )
+
+func TestBuildGroupViews_FailsWhenGroupProfileIsNotInLookup(t *testing.T) {
+	groups := []models.AttributeGroup{{
+		ID:             "g1",
+		Name:           "UnknownGroup",
+		GroupReference: "https://example.com/StructureDefinition/Unknown",
+	}}
+	builder := services.NewViewDefinitionBuilder(nil)
+	writer := services.NewViewDefinitionWriter(t.TempDir())
+
+	_, err := buildGroupViews(groups, builder, writer, lib.NewLogger(lib.LogLevelError))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "UnknownGroup")
+}
 
 func makeBundleEntry(resource map[string]any) map[string]any {
 	return map[string]any{"resource": resource}

@@ -3,6 +3,7 @@ package cmd
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -257,6 +258,20 @@ func TestRunPipelineContinue_FailsWhenCRTDLDoesNotMatchLookupBeforeFlattening(t 
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CRTDL does not match the lookup file")
+}
+
+func TestCheckJobCRTDLAgainstLookup_FailsWhenCRTDLOfPendingFlatteningDoesNotParse(t *testing.T) {
+	crtdlPath := filepath.Join(t.TempDir(), "crtdl.json")
+	require.NoError(t, os.WriteFile(crtdlPath, []byte("{"), 0o600))
+	job := &models.PipelineJob{
+		CRTDLPath: crtdlPath,
+		Steps:     []models.PipelineStep{{Name: models.StepFlattening, Status: models.StepStatusPending}},
+	}
+
+	err := checkJobCRTDLAgainstLookup(job, nil)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to parse CRTDL")
 }
 
 func TestCheckJobCRTDLAgainstLookup_SkipsCompletedFlattening(t *testing.T) {

@@ -220,6 +220,21 @@ func TestPreflightStart_FailsWhenServiceIsUnreachable(t *testing.T) {
 	assert.Contains(t, err.Error(), "service connectivity check failed")
 }
 
+// The object form of the lookup file must give the same tables to the CRTDL
+// check as the array form, and the version must reach the caller.
+func TestPreflightStart_ChecksCRTDLAgainstObjectFormLookup(t *testing.T) {
+	var requests atomic.Int32
+	server := metadataServer(t, http.StatusOK, &requests)
+	config := preflightConfig(t, server.URL, models.StepLocalImport, models.StepFlattening)
+	objectForm := `{"version": "v2.0.0", "profiles": ` + preflightLookup + `}`
+	require.NoError(t, os.WriteFile(config.Services.Flattening.LookupPath, []byte(objectForm), 0o644))
+
+	report, err := preflightStart(config, startCRTDLFixture, lib.NewLogger(lib.LogLevelError))
+
+	require.NoError(t, err)
+	assert.Equal(t, "v2.0.0", report.Version)
+}
+
 const preflightDiagnoseURL = "https://www.medizininformatik-initiative.de/fhir/core/modul-diagnose/StructureDefinition/Diagnose"
 
 func TestPreflightStart_ChecksEnrichedCRTDLAgainstLookup(t *testing.T) {

@@ -423,11 +423,37 @@ func TestLoadLookupFileReturnsTablesAndWarnings(t *testing.T) {
 		"Patient.other": {"viewDefinition": `+view+`}
 	}}]`), 0o644))
 
-	tables, warnings, err := services.LoadLookupFile(lookupPath)
+	tables, report, err := services.LoadLookupFile(lookupPath)
 
 	require.NoError(t, err)
 	require.Len(t, tables, 1)
 	assert.Equal(t, "https://example.com/Patient", tables[0].URL)
-	require.Len(t, warnings, 1)
-	assert.Equal(t, "parent-not-prefix", warnings[0].Code)
+	require.Len(t, report.Warnings, 1)
+	assert.Equal(t, "parent-not-prefix", report.Warnings[0].Code)
+}
+
+func TestLoadLookupTablesReadsObjectForm(t *testing.T) {
+	profiles := `[
+		{
+			"url": "https://example.com/Encounter",
+			"resourceType": "Encounter",
+			"elements": {
+				"Encounter.extension:A": {
+					"children": ["Encounter.extension:A.extension:B"],
+					"viewDefinition": {"forEachOrNull": "extension.where(url = 'A')"}
+				},
+				"Encounter.extension:A.extension:B": {
+					"viewDefinition": {"forEachOrNull": "extension.where(url = 'B')"}
+				}
+			}
+		}
+	]`
+	arrayTables, err := services.LoadLookupTables(writeLookupFile(t, profiles))
+	require.NoError(t, err)
+
+	objectTables, err := services.LoadLookupTables(writeLookupFile(t, wrapProfiles("v1.2.3", profiles)))
+
+	require.NoError(t, err)
+	assert.Equal(t, arrayTables, objectTables)
+	assert.Equal(t, "Encounter.extension:A", objectTables[0].Elements["Encounter.extension:A.extension:B"].Parent)
 }

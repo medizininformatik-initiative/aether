@@ -23,9 +23,10 @@ type lookupElement struct {
 }
 
 // crossRefFindings checks the invariants that the JSON Schema cannot express.
-func crossRefFindings(data []byte, cfg options) []Finding {
+// It expects the array of lookup tables, as Unwrap returns it.
+func crossRefFindings(profiles []byte, cfg options) []Finding {
 	var tables []lookupTable
-	if err := json.Unmarshal(data, &tables); err != nil {
+	if err := json.Unmarshal(profiles, &tables); err != nil {
 		// The schema pass accepts only a structurally sound document,
 		// so this cannot happen for input that got this far.
 		panic(fmt.Sprintf("cross-reference unmarshal after schema pass: %v", err))

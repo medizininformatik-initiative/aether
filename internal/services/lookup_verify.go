@@ -9,13 +9,22 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib/flattenlookup"
 )
 
+// LookupReport is the outcome of a lookup file check.
+type LookupReport struct {
+	// Version is the version of an object-form file. It is empty for the
+	// array form.
+	Version  string
+	Warnings []LookupWarning
+}
+
 // VerifyLookupFile validates a flatten-lookup file with the flattenlookup
-// library. It returns one warning per finding code. If the file
-// has error findings, the returned error lists them all.
-func VerifyLookupFile(path string) ([]LookupWarning, error) {
+// library. The report has one warning per finding code. If the file
+// has error findings, the returned error lists them all, and the report
+// still holds the warnings.
+func VerifyLookupFile(path string) (LookupReport, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read lookup file: %w", err)
+		return LookupReport{}, fmt.Errorf("failed to read lookup file: %w", err)
 	}
 	return verifyLookupData(data)
 }
@@ -23,7 +32,7 @@ func VerifyLookupFile(path string) ([]LookupWarning, error) {
 // verifyLookupData validates raw lookup-file bytes and splits the findings
 // into warnings and one combined error. Warning findings that share a code
 // collapse into one warning.
-func verifyLookupData(data []byte) ([]LookupWarning, error) {
+func verifyLookupData(data []byte) (LookupReport, error) {
 	result := flattenlookup.Validate(data)
 
 	var errorMessages []string
@@ -35,7 +44,7 @@ func verifyLookupData(data []byte) ([]LookupWarning, error) {
 			warningFindings = append(warningFindings, finding)
 		}
 	}
-	warnings := groupWarningsByCode(warningFindings)
+	report := LookupReport{Version: result.Version, Warnings: groupWarningsByCode(warningFindings)}
 
 	// The library validates each table alone; uniqueness across tables is
 	// checked here because a JSON Schema cannot express it.
@@ -44,19 +53,23 @@ func verifyLookupData(data []byte) ([]LookupWarning, error) {
 	}
 
 	if len(errorMessages) > 0 {
-		return warnings, fmt.Errorf("invalid lookup file: %s", strings.Join(errorMessages, "; "))
+		return report, fmt.Errorf("invalid lookup file: %s", strings.Join(errorMessages, "; "))
 	}
-	return warnings, nil
+	return report, nil
 }
 
 // duplicateURLMessages reports each profile URL that more than one table uses.
-// It expects bytes that passed the schema validation, so the unmarshal into
-// the minimal shape cannot fail.
+// It expects bytes that passed the schema validation, so the unwrap and the
+// unmarshal into the minimal shape cannot fail.
 func duplicateURLMessages(data []byte) []string {
+	profiles, _, err := flattenlookup.Unwrap(data)
+	if err != nil {
+		return []string{fmt.Sprintf("failed to parse lookup file: %v", err)}
+	}
 	var tables []struct {
 		URL string `json:"url"`
 	}
-	if err := json.Unmarshal(data, &tables); err != nil {
+	if err := json.Unmarshal(profiles, &tables); err != nil {
 		return []string{fmt.Sprintf("failed to parse lookup file: %v", err)}
 	}
 

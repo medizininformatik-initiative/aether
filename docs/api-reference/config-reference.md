@@ -73,6 +73,7 @@ services:
     url: string
     max_concurrent_requests: integer   # default: 4
     bundle_chunk_size_mb: integer      # default: 10
+    timeout: duration                  # default: 5m
     fail_on_error: boolean             # default: true
 
   local_import:
@@ -319,6 +320,7 @@ services:
     url: "http://validator:8080/fhir"
     max_concurrent_requests: 4
     bundle_chunk_size_mb: 10
+    timeout: 5m
     fail_on_error: true
 ```
 
@@ -327,6 +329,7 @@ services:
 | `url` | string | - | Validation service URL (required if validation step enabled) |
 | `max_concurrent_requests` | int | 4 | Concurrent validation requests |
 | `bundle_chunk_size_mb` | int | 10 | Bundle chunk size for batching resources (MB) |
+| `timeout` | duration | 5m | Time limit for one validation request |
 | `fail_on_error` | bool | true | Stop pipeline when validation finds data quality errors |
 
 When `fail_on_error` is `true` (default), the pipeline stops after the validation step completes with errors. When `false`, validation reports are written but the pipeline continues.

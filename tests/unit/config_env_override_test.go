@@ -107,6 +107,30 @@ pipeline:
 	assert.Equal(t, 3*time.Minute, config.Services.TORCH.RequestTimeout)
 }
 
+// TestEnvOverride_ValidationTimeout verifies the validation request timeout is
+// settable from the environment, so an operator can raise it without a file
+// change.
+func TestEnvOverride_ValidationTimeout(t *testing.T) {
+	t.Setenv("AETHER_SERVICES_VALIDATION_TIMEOUT", "2m")
+
+	configFile := writeEnvTestConfig(t, `
+services:
+  validation:
+    url: "http://validator.example.com:8080/fhir"
+pipeline:
+  enabled_steps:
+    - local_import
+    - validation
+retry:
+  max_attempts: 5
+  initial_backoff_ms: 1000
+  max_backoff_ms: 30000`)
+
+	config, err := services.LoadConfig(configFile)
+	require.NoError(t, err)
+	assert.Equal(t, 2*time.Minute, config.Services.Validation.Timeout)
+}
+
 // TestEnvOverride_DIMPAuthAPIKey verifies the dimp auth block is bindable from
 // the environment, so credentials stay out of the config file.
 func TestEnvOverride_DIMPAuthAPIKey(t *testing.T) {

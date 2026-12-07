@@ -225,6 +225,9 @@ func (c *ProjectConfig) validateServiceURLsWellFormed() error {
 	if err := c.Services.DIMP.Validate(); err != nil {
 		return err
 	}
+	if err := c.Services.Validation.Validate(); err != nil {
+		return err
+	}
 	if c.Services.Validation.URL != "" {
 		if _, err := url.Parse(c.Services.Validation.URL); err != nil {
 			return fmt.Errorf("invalid validation url: %w", err)

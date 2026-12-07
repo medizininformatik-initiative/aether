@@ -238,6 +238,40 @@ jobs_dir: "` + jobsDir + `"
 		"an omitted dimp timeout must stay at 30s")
 }
 
+// TestConfigLoading_ValidationTimeout verifies the validation request timeout
+// is loaded from YAML.
+func TestConfigLoading_ValidationTimeout(t *testing.T) {
+	tmpDir := t.TempDir()
+	configFile := filepath.Join(tmpDir, "config.yaml")
+	jobsDir := filepath.Join(tmpDir, "jobs")
+	_ = os.MkdirAll(jobsDir, 0755)
+
+	configContent := `
+services:
+  validation:
+    url: "http://validator.example.com:8080/fhir"
+    timeout: 10m
+
+pipeline:
+  enabled_steps:
+    - local_import
+    - validation
+
+jobs_dir: "` + jobsDir + `"
+`
+	err := os.WriteFile(configFile, []byte(configContent), 0644)
+	require.NoError(t, err)
+
+	config, err := services.LoadConfig(configFile)
+	require.NoError(t, err)
+
+	assert.Equal(t, 10*time.Minute, config.Services.Validation.Timeout)
+
+	defaults := models.DefaultConfig()
+	assert.Equal(t, 5*time.Minute, defaults.Services.Validation.Timeout,
+		"an omitted validation timeout must stay at 5m")
+}
+
 // TestConfigLoading_RetrySettings verifies retry configuration is loaded
 func TestConfigLoading_RetrySettings(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -526,6 +560,55 @@ jobs_dir: "` + jobsDir + `"
 	assert.Error(t, err)
 	assert.Nil(t, config)
 	assert.Contains(t, err.Error(), "dimp timeout must not be negative")
+}
+
+// TestValidationConfig_RequestTimeout verifies the resolved request timeout. A
+// job saved before services.validation.timeout existed has no timeout in its
+// state file, thus the resolved value must fall back to the default bound.
+func TestValidationConfig_RequestTimeout(t *testing.T) {
+	configured := models.ValidationConfig{Timeout: 10 * time.Minute}
+	assert.Equal(t, 10*time.Minute, configured.RequestTimeout())
+
+	unset := models.ValidationConfig{}
+	assert.Equal(t, 5*time.Minute, unset.RequestTimeout(),
+		"an unset timeout must resolve to the default, not to an unbounded request")
+}
+
+// TestValidationConfig_ZeroTimeoutIsValid verifies a zero timeout passes
+// validation, because a job state file without the option holds zero.
+func TestValidationConfig_ZeroTimeoutIsValid(t *testing.T) {
+	unset := models.ValidationConfig{}
+	assert.NoError(t, unset.Validate())
+}
+
+// TestConfigValidation_InvalidValidationTimeout verifies a negative validation
+// timeout is rejected. Such a value makes every request fail at once.
+func TestConfigValidation_InvalidValidationTimeout(t *testing.T) {
+	tmpDir := t.TempDir()
+	configFile := filepath.Join(tmpDir, "config.yaml")
+	jobsDir := filepath.Join(tmpDir, "jobs")
+	_ = os.MkdirAll(jobsDir, 0755)
+
+	configContent := `
+services:
+  validation:
+    url: "http://validator.example.com:8080/fhir"
+    timeout: -5s
+
+pipeline:
+  enabled_steps:
+    - local_import
+    - validation
+
+jobs_dir: "` + jobsDir + `"
+`
+	err := os.WriteFile(configFile, []byte(configContent), 0644)
+	require.NoError(t, err)
+
+	config, err := services.LoadConfig(configFile)
+	require.Error(t, err)
+	assert.Nil(t, config)
+	assert.Contains(t, err.Error(), "validation timeout must not be negative")
 }
 
 // TestConfigValidation_DIMPExperimentalV3EmptyBlockRefused verifies an empty

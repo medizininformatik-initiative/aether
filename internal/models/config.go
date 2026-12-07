@@ -56,6 +56,32 @@ type ValidationConfig struct {
 	MaxConcurrentRequests int    `yaml:"max_concurrent_requests" json:"max_concurrent_requests" mapstructure:"max_concurrent_requests"`
 	BundleChunkSizeMB     int    `yaml:"bundle_chunk_size_mb" json:"bundle_chunk_size_mb" mapstructure:"bundle_chunk_size_mb"`
 	FailOnError           *bool  `yaml:"fail_on_error" json:"fail_on_error" mapstructure:"fail_on_error"`
+	// Timeout bounds one validation request. Increase it when the validator
+	// needs more time for a large Bundle.
+	Timeout time.Duration `yaml:"timeout" json:"timeout" mapstructure:"timeout"`
+}
+
+// defaultValidationTimeout bounds one validation request when
+// ValidationConfig.Timeout is unset.
+const defaultValidationTimeout = 5 * time.Minute
+
+// Validate checks the validation settings.
+func (c *ValidationConfig) Validate() error {
+	// An unset timeout is valid: RequestTimeout resolves it to the default.
+	if c.Timeout < 0 {
+		return fmt.Errorf("validation timeout must not be negative, got %s", c.Timeout)
+	}
+	return nil
+}
+
+// RequestTimeout returns the timeout for one validation request. A job state
+// file written before the timeout option existed holds no value, thus an unset
+// timeout resolves to the default instead of an unbounded request.
+func (c *ValidationConfig) RequestTimeout() time.Duration {
+	if c.Timeout <= 0 {
+		return defaultValidationTimeout
+	}
+	return c.Timeout
 }
 
 // LocalImportConfig contains settings for local directory import
@@ -533,6 +559,7 @@ func DefaultConfig() ProjectConfig {
 				MaxConcurrentRequests: 4,
 				BundleChunkSizeMB:     10,
 				FailOnError:           &failOnError,
+				Timeout:               defaultValidationTimeout,
 			},
 			Send: SendConfig{
 				BatchSize:          100,

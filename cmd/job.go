@@ -465,7 +465,7 @@ func refuseBlockedRun(config *models.ProjectConfig, job *models.PipelineJob, job
 	if err := refuseCompletedStep(*job, stepName, forceFlag); err != nil {
 		return err
 	}
-	return refuseUnforcedConfigChange(config, jobID, forceFlag)
+	return refuseUnforcedConfigChange(config, job, forceFlag)
 }
 
 // prepareLockedRun applies the config file to the job when --force is set, and
@@ -482,13 +482,9 @@ func prepareLockedRun(job *models.PipelineJob, config *models.ProjectConfig, ste
 // reconcileConfigWithJob copies the values of the start flags of the job into
 // config, and returns the keys in which config then differs from the
 // configuration that the job keeps.
-func reconcileConfigWithJob(config *models.ProjectConfig, jobID string) ([]string, error) {
-	snapshot, err := services.LoadJobConfigSnapshot(config.JobsDir, jobID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load job configuration: %w", err)
-	}
-	keepStartFlagValues(config, *snapshot)
-	return models.DiffConfigKeys(*snapshot, *config), nil
+func reconcileConfigWithJob(config *models.ProjectConfig, job *models.PipelineJob) []string {
+	keepStartFlagValues(config, job.Config)
+	return models.DiffConfigKeys(job.Config, *config)
 }
 
 // applyConfigToJob replaces the configuration that the job keeps, which the
@@ -507,11 +503,8 @@ func applyConfigToJob(job *models.PipelineJob, config *models.ProjectConfig) err
 // because the configuration holds credentials. It reconciles config also with
 // --force, because the start flag values must be in the config that the job
 // gets.
-func refuseUnforcedConfigChange(config *models.ProjectConfig, jobID string, force bool) error {
-	keys, err := reconcileConfigWithJob(config, jobID)
-	if err != nil {
-		return err
-	}
+func refuseUnforcedConfigChange(config *models.ProjectConfig, job *models.PipelineJob, force bool) error {
+	keys := reconcileConfigWithJob(config, job)
 	if len(keys) == 0 || force {
 		return nil
 	}

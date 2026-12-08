@@ -50,7 +50,7 @@ func LoadJobState(jobsBaseDir string, jobID string) (*models.PipelineJob, error)
 		return nil, err
 	}
 
-	var job models.PipelineJob
+	job := newJobDecodeTarget()
 	if err := json.Unmarshal(data, &job); err != nil {
 		return nil, fmt.Errorf("failed to parse job state: %w", err)
 	}
@@ -80,27 +80,16 @@ func readStateFile(jobsBaseDir string, jobID string) ([]byte, error) {
 	return data, nil
 }
 
-// LoadJobConfigSnapshot reads the configuration that a job keeps in its state
-// file. A key that the state file lacks gets its default value, as in a
-// configuration file. LoadJobState cannot tell this case from an explicit
-// zero value, because it decodes into a zero struct. A state file from an
-// older version of aether lacks the keys that a later version added.
-func LoadJobConfigSnapshot(jobsBaseDir string, jobID string) (*models.ProjectConfig, error) {
-	data, err := readStateFile(jobsBaseDir, jobID)
-	if err != nil {
-		return nil, err
-	}
-
+// newJobDecodeTarget returns the job that a state file decodes into. A key
+// that the state file lacks keeps its default value, as in a configuration
+// file. A state file from an older version of aether lacks the keys that a
+// later version added. Each call allocates its own default values, so a decode
+// cannot write into a value that another call shares.
+func newJobDecodeTarget() models.PipelineJob {
 	config := models.DefaultConfig()
 	// The enabled steps of a job are explicit, as in a configuration file.
 	config.Pipeline.EnabledSteps = nil
-	state := struct {
-		Config *models.ProjectConfig `json:"config"`
-	}{Config: &config}
-	if err := json.Unmarshal(data, &state); err != nil {
-		return nil, fmt.Errorf("failed to parse job state: %w", err)
-	}
-	return &config, nil
+	return models.PipelineJob{Config: config}
 }
 
 // SaveJobState writes a job's state to disk with atomic write

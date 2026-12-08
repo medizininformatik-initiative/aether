@@ -103,12 +103,12 @@ compression:
 func TestJobConfigSnapshot_AgreesWithTheFileThatStartedTheJob(t *testing.T) {
 	configPath, jobsDir, jobID := startJobFor(t, fullConfigBody)
 
-	snapshot, err := services.LoadJobConfigSnapshot(jobsDir, jobID)
+	job, err := services.LoadJobState(jobsDir, jobID)
 	require.NoError(t, err)
 	config, err := services.LoadConfig(configPath)
 	require.NoError(t, err)
 
-	assert.Empty(t, models.DiffConfigKeys(*snapshot, *config))
+	assert.Empty(t, models.DiffConfigKeys(job.Config, *config))
 }
 
 func TestRunJobRun_RunsWithoutForceWhenTheFileIsUnchanged(t *testing.T) {

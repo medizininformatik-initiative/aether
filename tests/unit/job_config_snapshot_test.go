@@ -54,7 +54,7 @@ func editRawState(t *testing.T, jobsDir, jobID string, change func(state map[str
 	require.NoError(t, os.WriteFile(path, data, 0o644))
 }
 
-func TestLoadJobConfigSnapshot_GivesDefaultToKeyThatStateFileLacks(t *testing.T) {
+func TestLoadJobState_GivesDefaultToKeyThatStateFileLacks(t *testing.T) {
 	jobsDir, jobID := saveSnapshotJob(t, func(c *models.ProjectConfig) {
 		c.Retry.MaxAttempts = 7
 		c.Services.DIMP.Timeout = time.Hour
@@ -66,46 +66,54 @@ func TestLoadJobConfigSnapshot_GivesDefaultToKeyThatStateFileLacks(t *testing.T)
 		delete(config, "compression")
 	})
 
-	snapshot, err := services.LoadJobConfigSnapshot(jobsDir, jobID)
+	job, err := services.LoadJobState(jobsDir, jobID)
 
 	require.NoError(t, err)
 	defaults := models.DefaultConfig()
-	assert.Equal(t, defaults.Services.DIMP.Timeout, snapshot.Services.DIMP.Timeout)
-	assert.Equal(t, defaults.Compression, snapshot.Compression)
-	assert.Equal(t, 7, snapshot.Retry.MaxAttempts)
+	assert.Equal(t, defaults.Services.DIMP.Timeout, job.Config.Services.DIMP.Timeout)
+	assert.Equal(t, defaults.Compression, job.Config.Compression)
+	assert.Equal(t, 7, job.Config.Retry.MaxAttempts)
 }
 
-func TestLoadJobConfigSnapshot_KeepsExplicitZeroValues(t *testing.T) {
+func TestLoadJobState_KeepsExplicitZeroValues(t *testing.T) {
 	jobsDir, jobID := saveSnapshotJob(t, func(c *models.ProjectConfig) {
 		c.Compression.Enabled = false
 		c.Services.DIMP.Timeout = 0
 		c.Services.Validation.FailOnError = nil
 	})
 
-	snapshot, err := services.LoadJobConfigSnapshot(jobsDir, jobID)
+	job, err := services.LoadJobState(jobsDir, jobID)
 
 	require.NoError(t, err)
-	assert.False(t, snapshot.Compression.Enabled)
-	assert.Zero(t, snapshot.Services.DIMP.Timeout)
-	assert.Nil(t, snapshot.Services.Validation.FailOnError)
-	assert.Equal(t, []models.StepName{models.StepLocalImport}, snapshot.Pipeline.EnabledSteps)
+	assert.False(t, job.Config.Compression.Enabled)
+	assert.Zero(t, job.Config.Services.DIMP.Timeout)
+	assert.Nil(t, job.Config.Services.Validation.FailOnError)
+	assert.Equal(t, []models.StepName{models.StepLocalImport}, job.Config.Pipeline.EnabledSteps)
 }
 
-func TestLoadJobConfigSnapshot_ReportsMissingJob(t *testing.T) {
-	_, err := services.LoadJobConfigSnapshot(t.TempDir(), "absent")
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "job not found: absent")
-}
-
-func TestLoadJobConfigSnapshot_GivesDefaultsToStateFileWithoutConfig(t *testing.T) {
+func TestLoadJobState_GivesDefaultsToStateFileWithoutConfig(t *testing.T) {
 	jobsDir, jobID := saveSnapshotJob(t, func(c *models.ProjectConfig) {})
 	editRawState(t, jobsDir, jobID, func(state map[string]any) { delete(state, "config") })
 
-	snapshot, err := services.LoadJobConfigSnapshot(jobsDir, jobID)
+	job, err := services.LoadJobState(jobsDir, jobID)
 
 	require.NoError(t, err)
 	defaults := models.DefaultConfig()
 	defaults.Pipeline.EnabledSteps = nil
-	assert.Empty(t, models.DiffConfigKeys(defaults, *snapshot))
+	assert.Empty(t, models.DiffConfigKeys(defaults, job.Config))
+}
+
+func TestLoadJobState_DoesNotShareDefaultPointersBetweenLoads(t *testing.T) {
+	jobsDir, jobID := saveSnapshotJob(t, func(c *models.ProjectConfig) {})
+	editRawState(t, jobsDir, jobID, func(state map[string]any) {
+		delete(state["config"].(map[string]any)["services"].(map[string]any), "validation")
+	})
+
+	first, err := services.LoadJobState(jobsDir, jobID)
+	require.NoError(t, err)
+	*first.Config.Services.Validation.FailOnError = false
+	second, err := services.LoadJobState(jobsDir, jobID)
+
+	require.NoError(t, err)
+	assert.True(t, *second.Config.Services.Validation.FailOnError)
 }

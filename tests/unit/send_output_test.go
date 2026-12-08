@@ -2,6 +2,7 @@ package unit
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -36,6 +37,60 @@ func TestExecuteSendStep_TransferPrintsOneBasedBinaryProgress(t *testing.T) {
 	assert.Contains(t, out, "Uploading Binary 1/2...")
 	assert.Contains(t, out, "Uploading Binary 2/2...")
 	assert.Contains(t, out, "Transfer complete (2 files sent)\n")
+}
+
+func TestSend_S3Upload_SummaryReportsUploadedAndSkippedFilesSeparately(t *testing.T) {
+	tests := []struct {
+		name      string
+		recorded  int
+		wantParts []string
+	}{
+		{
+			name:      "nothing skipped",
+			wantParts: []string{"✓ Uploaded 2 files (12 B) to s3://test-bucket in ", "s\n"},
+		},
+		{
+			name:      "one skipped",
+			recorded:  1,
+			wantParts: []string{"✓ Uploaded 1 file (6 B) to s3://test-bucket in ", "s, 1 unchanged file skipped\n"},
+		},
+		{
+			name:      "all skipped",
+			recorded:  2,
+			wantParts: []string{"✓ Uploaded 0 files (0 B) to s3://test-bucket in ", "s, 2 unchanged files skipped\n"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			installMockS3(t)
+			req := s3ResumeRequest(t, "a.csv", "b.csv")
+			seedS3Manifest(t, req, testBucketTarget, s3ResumeJob, req.Files[:tt.recorded]...)
+
+			stop := captureStdoutForTest(t)
+			_, err := send.Send(context.Background(), req, lib.NewLogger(lib.LogLevelError))
+			out := stop()
+
+			require.NoError(t, err)
+			for _, part := range tt.wantParts {
+				assert.Contains(t, out, part)
+			}
+		})
+	}
+}
+
+func TestSend_S3Upload_DebugLogCountsUploadedAndSkippedFiles(t *testing.T) {
+	installMockS3(t)
+	req := s3ResumeRequest(t, "a.csv", "b.csv", "c.csv")
+	seedS3Manifest(t, req, testBucketTarget, s3ResumeJob, req.Files[0])
+	var logs bytes.Buffer
+
+	stop := captureStdoutForTest(t)
+	_, err := send.Send(context.Background(), req, lib.NewLoggerWithWriter(lib.LogLevelDebug, &logs))
+	stop()
+
+	require.NoError(t, err)
+	assert.Contains(t, logs.String(), "files_uploaded 2")
+	assert.Contains(t, logs.String(), "files_skipped 1")
 }
 
 func newSendOKServer(t *testing.T) *httptest.Server {

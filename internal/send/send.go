@@ -307,11 +307,7 @@ func prepareTransferBinary(file File, id, jobID string, logger *lib.Logger) (bin
 // transferSummary tells how many files a send uploaded and how many it
 // skipped because they were already on the server.
 func transferSummary(sent, skipped int) string {
-	noun := "files"
-	if sent == 1 {
-		noun = "file"
-	}
-	summary := fmt.Sprintf("%d %s sent", sent, noun)
+	summary := fileCount(sent) + " sent"
 	if skipped > 0 {
 		summary += fmt.Sprintf(", %d already on the server", skipped)
 	}
@@ -846,7 +842,7 @@ func sendS3Upload(parent context.Context, req Request, logger *lib.Logger) (Resu
 
 	fmt.Printf("Uploading %d file(s) to S3 bucket: %s\n\n", len(files), uploader.GetBucket())
 
-	filesUploaded := 0
+	filesUploaded, filesSkipped := 0, 0
 	var totalBytes int64
 
 	for _, file := range files {
@@ -863,7 +859,7 @@ func sendS3Upload(parent context.Context, req Request, logger *lib.Logger) (Resu
 
 		if manifest.HasRecordWithHash(key, hash) {
 			logger.Debug("Skipping already-uploaded file", "path", filePath)
-			filesUploaded++
+			filesSkipped++
 			continue
 		}
 
@@ -885,17 +881,40 @@ func sendS3Upload(parent context.Context, req Request, logger *lib.Logger) (Resu
 	saveManifestOrWarn(manifest, manifestPath, logger)
 
 	duration := time.Since(startTime)
-	fmt.Printf("\n✓ Uploaded %d files (%s) to s3://%s in %s\n",
-		filesUploaded, formatSize(totalBytes), uploader.GetBucket(), duration.Truncate(time.Second))
+	fmt.Printf("\n✓ %s\n", s3Summary(filesUploaded, filesSkipped, totalBytes, uploader.GetBucket(), duration.Truncate(time.Second)))
 
 	logger.Debug("S3 upload send step completed",
 		"files_uploaded", filesUploaded,
+		"files_skipped", filesSkipped,
 		"total_bytes", totalBytes,
 		"bucket", uploader.GetBucket(),
 		"duration", duration,
 		"job_id", req.JobID)
 
-	return Result{FilesProcessed: filesUploaded}, nil
+	return Result{FilesProcessed: filesUploaded + filesSkipped}, nil
+}
+
+// s3Summary tells how many files a send uploaded, with their size, and how
+// many it skipped because they were unchanged.
+func s3Summary(uploaded, skipped int, uploadedBytes int64, bucket string, duration time.Duration) string {
+	summary := fmt.Sprintf("Uploaded %s (%s) to s3://%s in %s", fileCount(uploaded), formatSize(uploadedBytes), bucket, duration)
+	if skipped > 0 {
+		summary += fmt.Sprintf(", %d unchanged %s skipped", skipped, fileNoun(skipped))
+	}
+	return summary
+}
+
+// fileCount counts files as "1 file" or "N files".
+func fileCount(n int) string {
+	return fmt.Sprintf("%d %s", n, fileNoun(n))
+}
+
+// fileNoun gives "file" for one file and "files" otherwise.
+func fileNoun(n int) string {
+	if n == 1 {
+		return "file"
+	}
+	return "files"
 }
 
 // uploadWithTimeout uploads one file. The timeout limits this upload only, so

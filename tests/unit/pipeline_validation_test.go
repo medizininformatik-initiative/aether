@@ -438,6 +438,65 @@ func TestValidationStep_UsesConfiguredTimeout(t *testing.T) {
 		"the step must stop at the configured timeout, not at the default")
 }
 
+func runValidationWithRetries(t *testing.T, handler http.HandlerFunc, timeout time.Duration) error {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	tmpDir := t.TempDir()
+	job := createValidationTestJob(server.URL)
+	job.Config.Services.Validation.Timeout = timeout
+	job.Config.Retry = models.RetryConfig{MaxAttempts: 3, InitialBackoffMs: 1, MaxBackoffMs: 1}
+
+	importDir := filepath.Join(tmpDir, "import")
+	require.NoError(t, os.MkdirAll(importDir, 0755))
+	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
+		{"resourceType": "Patient", "id": "p1"},
+	})
+
+	return runPipelineStep(models.StepValidation, job, tmpDir, createValidationTestLogger())
+}
+
+func TestValidationStep_DoesNotRetryTimedOutRequest(t *testing.T) {
+	var attempts atomic.Int32
+	err := runValidationWithRetries(t, func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(time.Second):
+		}
+	}, 50*time.Millisecond)
+
+	require.Error(t, err)
+	assert.Equal(t, int32(1), attempts.Load(), "a timed-out validation request must not be sent again")
+}
+
+func TestValidationStep_RetriesServerError(t *testing.T) {
+	var attempts atomic.Int32
+	err := runValidationWithRetries(t, func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}, 5*time.Second)
+
+	require.Error(t, err)
+	assert.Equal(t, int32(3), attempts.Load())
+}
+
+func TestValidationStep_RetriesNetworkError(t *testing.T) {
+	var attempts atomic.Int32
+	err := runValidationWithRetries(t, func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		hj, ok := w.(http.Hijacker)
+		require.True(t, ok)
+		conn, _, err := hj.Hijack()
+		require.NoError(t, err)
+		_ = conn.Close()
+	}, 5*time.Second)
+
+	require.Error(t, err)
+	assert.Equal(t, int32(3), attempts.Load())
+}
+
 // TestExecuteValidationStep_MultipleFiles validates multiple NDJSON files
 func TestExecuteValidationStep_MultipleFiles(t *testing.T) {
 	server := createMockBundleValidationServer(true)

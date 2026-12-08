@@ -53,6 +53,16 @@ func (c *HTTPClient) Timeout() time.Duration {
 	return c.client.Timeout
 }
 
+// WithoutTimeoutRetry returns a copy of this client that does not send a
+// request again after the request exceeds the client timeout. It still retries
+// network errors and transient HTTP statuses. Use it for a service that
+// continues to work on an abandoned request.
+func (c *HTTPClient) WithoutTimeoutRetry() *HTTPClient {
+	cp := *c
+	cp.noTimeoutRetry = true
+	return &cp
+}
+
 // withTimeout returns a copy of this client with a different time limit for
 // one complete request. The copy shares the transport and all other settings.
 func (c *HTTPClient) withTimeout(timeout time.Duration) *HTTPClient {

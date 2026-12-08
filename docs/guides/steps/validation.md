@@ -64,9 +64,9 @@ Resources are chunked into FHIR collection Bundles before sending to the validat
 
 A Bundle larger than `bundle_chunk_size_mb` goes to the validator alone. A smaller chunk size does not split it.
 
-If the validator needs more time than `timeout`, the request fails with "context deadline exceeded". aether retries the request by the `retry` settings. The timeout applies to each attempt.
+If the validator needs more time than `timeout`, the request fails with "context deadline exceeded". aether does not send a request again after it ends with a timeout, and the step fails. The `retry` settings do not apply to a timeout. They still apply to network errors and to HTTP 5xx responses.
 
-The validator can continue to work on a request after aether stops it. Each retry thus adds load on the validator, up to `max_concurrent_requests` requests at the same time.
+The validator can continue to work on a request after aether stops it. A repeated request would start the same validation again while the first one still runs.
 
 For large Bundles, increase `timeout`. Also think about a lower `max_concurrent_requests`.
 

@@ -56,7 +56,7 @@ func (validationStep) Run(ctx *StepContext) (StepResult, error) {
 		return StepResult{}, fmt.Errorf("validation service URL not configured")
 	}
 
-	httpClient := services.NewHTTPClient(job.Config.Services.Validation.RequestTimeout(), job.Config.Retry, job.Config.TLS, logger)
+	httpClient := services.NewHTTPClient(job.Config.Services.Validation.RequestTimeout(), job.Config.Retry, job.Config.TLS, logger).WithoutTimeoutRetry()
 	validationClient := resourceValidatorFactory(job.Config.Services.Validation.URL, httpClient, logger)
 
 	inputDir := ctx.Layout.InputDir(stepName)

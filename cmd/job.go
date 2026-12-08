@@ -429,7 +429,7 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err := refuseBlockedRun(config, job, jobID, stepName); err != nil {
+	if err := refuseBlockedRun(cmd.OutOrStdout(), config, job, jobID, stepName); err != nil {
 		return err
 	}
 
@@ -462,11 +462,11 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 
 // refuseBlockedRun stops a run of a completed step and a run with a config file
 // that differs from the job, unless --force is set.
-func refuseBlockedRun(config *models.ProjectConfig, job *models.PipelineJob, jobID string, stepName models.StepName) error {
+func refuseBlockedRun(out io.Writer, config *models.ProjectConfig, job *models.PipelineJob, jobID string, stepName models.StepName) error {
 	if err := refuseCompletedStep(*job, stepName, forceFlag); err != nil {
 		return err
 	}
-	return refuseUnforcedConfigChange(config, job, forceFlag)
+	return refuseUnforcedConfigChange(out, config, job, forceFlag)
 }
 
 // prepareLockedRun applies the config file to the job when --force is set, and
@@ -483,8 +483,8 @@ func prepareLockedRun(job *models.PipelineJob, config *models.ProjectConfig, ste
 // reconcileConfigWithJob copies the values of the start flags of the job into
 // config, and returns the keys in which config then differs from the
 // configuration that the job keeps.
-func reconcileConfigWithJob(config *models.ProjectConfig, job *models.PipelineJob) []string {
-	keepStartFlagValues(config, job.Config)
+func reconcileConfigWithJob(out io.Writer, config *models.ProjectConfig, job *models.PipelineJob) []string {
+	keepStartFlagValues(out, config, job)
 	return models.DiffConfigKeys(job.Config, *config)
 }
 
@@ -493,10 +493,27 @@ func reconcileConfigWithJob(config *models.ProjectConfig, job *models.PipelineJo
 // lock.
 func applyConfigToJob(job *models.PipelineJob, config *models.ProjectConfig) error {
 	job.Config = *config
+	forgetOverriddenStartFlags(job)
 	if err := pipeline.UpdateJob(config.JobsDir, job); err != nil {
 		return fmt.Errorf("failed to save job state: %w", err)
 	}
 	return nil
+}
+
+// forgetOverriddenStartFlags clears the recorded value of a start flag when the
+// config file gave the job another value. The value of the job then comes from
+// the config file, so removing it from the file later is a difference.
+func forgetOverriddenStartFlags(job *models.PipelineJob) {
+	flags := job.StartFlags
+	if flags == nil {
+		return
+	}
+	if dir := job.Config.Services.LocalImport.Dir; dir != "" && dir != flags.LocalImportDir {
+		flags.LocalImportDir = ""
+	}
+	if path := job.Config.Services.DIMP.AnonymizationConfig; path != "" && path != flags.AnonymizationConfig {
+		flags.AnonymizationConfig = ""
+	}
 }
 
 // refuseUnforcedConfigChange stops a run without --force when the config file
@@ -504,8 +521,8 @@ func applyConfigToJob(job *models.PipelineJob, config *models.ProjectConfig) err
 // because the configuration holds credentials. It reconciles config also with
 // --force, because the start flag values must be in the config that the job
 // gets.
-func refuseUnforcedConfigChange(config *models.ProjectConfig, job *models.PipelineJob, force bool) error {
-	keys := reconcileConfigWithJob(config, job)
+func refuseUnforcedConfigChange(out io.Writer, config *models.ProjectConfig, job *models.PipelineJob, force bool) error {
+	keys := reconcileConfigWithJob(out, config, job)
 	if len(keys) == 0 || force {
 		return nil
 	}

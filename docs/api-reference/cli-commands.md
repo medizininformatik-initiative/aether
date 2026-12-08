@@ -274,11 +274,17 @@ already exists, unless you apply it.
   refuses a config file that changes it, also with `--force`. The error does
   not suggest `--force`. The `enabled_steps` of the file must name the same
   steps as the job, in the same order.
-- The start flags `--dir` and `--anonymization-config` write into the copy.
-  If the config file sets no value for `services.local_import.dir` or
-  `services.dimp.anonymization_config`, the value of the flag stays. This is no
-  difference, also with `--force`. If the config file sets a different value,
-  that value is a difference.
+- The start flags `--dir` and `--anonymization-config` write into the copy,
+  and the job records their values in `state.json`. If the config file sets no
+  value for `services.local_import.dir` or `services.dimp.anonymization_config`,
+  the value of the flag stays. This is no difference, also with `--force`. A
+  value that came from the config file does not stay: if you remove it from the
+  file, the key is a difference, and `--force` empties it. If the config file
+  sets a different value, that value is a difference. `--force` applies it and
+  forgets the value of the flag.
+- A job from an older version of aether has no record of its start flags. The
+  command keeps the stored value of these two keys when the config file sets
+  none, and prints a note that names the key.
 
 `aether pipeline continue` does not apply the config file. It uses the copy.
 

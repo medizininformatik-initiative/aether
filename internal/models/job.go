@@ -21,6 +21,15 @@ type PipelineJob struct {
 	TotalFiles          int            `json:"total_files"`                      // Total FHIR files processed
 	TotalBytes          int64          `json:"total_bytes"`                      // Total data volume in bytes
 	ErrorMessage        string         `json:"error_message,omitempty"`          // Last error if failed
+	StartFlags          *StartFlags    `json:"start_flags,omitempty"`            // Start flag values; nil for a job that has no record of them
+}
+
+// StartFlags records the values of the start flags that write into the
+// configuration of a job. A later command has no flags, and the record tells
+// a flag value from a value of the config file.
+type StartFlags struct {
+	LocalImportDir      string `json:"local_import_dir,omitempty"`
+	AnonymizationConfig string `json:"anonymization_config,omitempty"`
 }
 
 // InputType defines the source type for FHIR data

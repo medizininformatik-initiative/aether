@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -415,20 +416,164 @@ func TestRunJobRun_ForceAppliesDirOfTheFileOverTheDirFlagValue(t *testing.T) {
 	assert.Equal(t, fileDir, job.Config.Services.LocalImport.Dir)
 }
 
+// startPendingJobWithFileDir starts a job whose import directory comes from
+// the config file and sets its local_import step back to pending. It returns
+// the config path, the jobs directory, the job ID and the directory.
+func startPendingJobWithFileDir(t *testing.T) (string, string, string, string) {
+	t.Helper()
+	dir := writeImportDir(t)
+	configPath, jobsDir, jobID := startJobWithFileDir(t, dir)
+	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {
+		reopenJob(job)
+		setStepStatus(job, models.StepLocalImport, models.StepStatusPending)
+	})
+	return configPath, jobsDir, jobID, dir
+}
+
+func startJobWithFileDir(t *testing.T, dir string) (string, string, string) {
+	t.Helper()
+	startFlags(t, "", "", false)
+	configPath, jobsDir := writeStartConfig(t, localImportOnlyConfig+fileDirYAML(dir))
+	require.NoError(t, runPipelineStart(pipelineStartCmd, []string{configPath, startCRTDLFixture}))
+	return configPath, jobsDir, loadOnlyJob(t, jobsDir).JobID
+}
+
+func fileDirYAML(dir string) string {
+	return "services:\n  local_import:\n    dir: \"" + dir + "\"\n"
+}
+
+func TestRunJobRun_NamesDirKeyThatWasRemovedFromTheFile(t *testing.T) {
+	configPath, _, jobID, dir := startPendingJobWithFileDir(t)
+	editConfigFile(t, configPath, fileDirYAML(dir), "")
+	runStepFlags(t, "local_import", false)
+
+	err := runJobRun(jobRunCmd, []string{configPath, jobID})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "services.local_import.dir")
+}
+
+// runJobRunCapturing runs the job run command and returns what it writes to
+// its output.
+func runJobRunCapturing(t *testing.T, configPath, jobID string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	jobRunCmd.SetOut(&out)
+	t.Cleanup(func() { jobRunCmd.SetOut(nil) })
+	err := runJobRun(jobRunCmd, []string{configPath, jobID})
+	return out.String(), err
+}
+
+func TestRunJobRun_ForceEmptiesDirKeyThatWasRemovedFromTheFile(t *testing.T) {
+	configPath, jobsDir, jobID, dir := startPendingJobWithFileDir(t)
+	editConfigFile(t, configPath, fileDirYAML(dir), "")
+	runStepFlags(t, "local_import", true)
+
+	// The step cannot run without a directory; the job keeps the config anyway.
+	_ = runJobRun(jobRunCmd, []string{configPath, jobID})
+
+	job, err := pipeline.LoadJob(jobsDir, jobID)
+	require.NoError(t, err)
+	assert.Empty(t, job.Config.Services.LocalImport.Dir)
+}
+
+func TestRunJobRun_KeepsStoredDirAndSaysSoForJobWithoutStartFlagRecord(t *testing.T) {
+	configPath, jobsDir, jobID, dir := startPendingJobWithDirFlag(t)
+	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) { job.StartFlags = nil })
+	runStepFlags(t, "local_import", false)
+
+	out, err := runJobRunCapturing(t, configPath, jobID)
+
+	require.NoError(t, err)
+	assert.Contains(t, out, "services.local_import.dir")
+	assert.NotContains(t, out, "services.dimp.anonymization_config")
+	assert.NotContains(t, out, dir)
+}
+
+func TestRunJobRun_SaysNothingAboutStartFlagsForJobWithRecord(t *testing.T) {
+	configPath, _, jobID, _ := startPendingJobWithDirFlag(t)
+	runStepFlags(t, "local_import", false)
+
+	out, err := runJobRunCapturing(t, configPath, jobID)
+
+	require.NoError(t, err)
+	assert.NotContains(t, out, "start flags")
+}
+
+func TestRunJobRun_NamesDirKeyThatWasRemovedAfterForceAppliedTheFileValue(t *testing.T) {
+	configPath, jobsDir, jobID, _ := startPendingJobWithDirFlag(t)
+	fileYAML := fileDirYAML(writeImportDir(t))
+	appendToConfigFile(t, configPath, fileYAML)
+	runStepFlags(t, "local_import", true)
+	require.NoError(t, runJobRun(jobRunCmd, []string{configPath, jobID}))
+	job, err := pipeline.LoadJob(jobsDir, jobID)
+	require.NoError(t, err)
+	require.NotNil(t, job.StartFlags)
+	assert.Empty(t, job.StartFlags.LocalImportDir)
+	editConfigFile(t, configPath, fileYAML, "")
+	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {
+		setStepStatus(job, models.StepLocalImport, models.StepStatusPending)
+	})
+	runStepFlags(t, "local_import", false)
+
+	err = runJobRun(jobRunCmd, []string{configPath, jobID})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "services.local_import.dir")
+}
+
+func TestPipelineStart_RecordsTheStartFlagsInTheJob(t *testing.T) {
+	_, jobsDir, jobID, dir := startPendingJobWithDirFlag(t)
+
+	job, err := pipeline.LoadJob(jobsDir, jobID)
+
+	require.NoError(t, err)
+	require.NotNil(t, job.StartFlags)
+	assert.Equal(t, dir, job.StartFlags.LocalImportDir)
+	assert.Empty(t, job.StartFlags.AnonymizationConfig)
+}
+
+func TestPipelineStart_RecordsEmptyStartFlagsWhenTheFileGivesTheValues(t *testing.T) {
+	_, jobsDir, jobID, _ := startPendingJobWithFileDir(t)
+
+	job, err := pipeline.LoadJob(jobsDir, jobID)
+
+	require.NoError(t, err)
+	require.NotNil(t, job.StartFlags)
+	assert.Equal(t, models.StartFlags{}, *job.StartFlags)
+}
+
 func TestKeepStartFlagValues(t *testing.T) {
-	snapshot := models.DefaultConfig()
-	snapshot.Services.LocalImport.Dir = "/snapshot/dir"
-	snapshot.Services.DIMP.AnonymizationConfig = "/snapshot/anonymization.yaml"
-	snapshot.Services.DIMP.URL = "http://snapshot.example.org"
+	stored := models.DefaultConfig()
+	stored.Services.LocalImport.Dir = "/stored/dir"
+	stored.Services.DIMP.AnonymizationConfig = "/stored/anonymization.yaml"
+	stored.Services.DIMP.URL = "http://stored.example.org"
+	flags := models.StartFlags{LocalImportDir: "/stored/dir", AnonymizationConfig: "/stored/anonymization.yaml"}
+	newJob := func(record *models.StartFlags) *models.PipelineJob {
+		return &models.PipelineJob{Config: stored, StartFlags: record}
+	}
 
-	t.Run("fills empty values", func(t *testing.T) {
+	t.Run("fills empty values from the recorded flags", func(t *testing.T) {
 		config := models.DefaultConfig()
+		var out bytes.Buffer
 
-		keepStartFlagValues(&config, snapshot)
+		keepStartFlagValues(&out, &config, newJob(&flags))
 
-		assert.Equal(t, "/snapshot/dir", config.Services.LocalImport.Dir)
-		assert.Equal(t, "/snapshot/anonymization.yaml", config.Services.DIMP.AnonymizationConfig)
+		assert.Equal(t, "/stored/dir", config.Services.LocalImport.Dir)
+		assert.Equal(t, "/stored/anonymization.yaml", config.Services.DIMP.AnonymizationConfig)
 		assert.Empty(t, config.Services.DIMP.URL)
+		assert.Empty(t, out.String())
+	})
+
+	t.Run("does not fill a value that the record lacks", func(t *testing.T) {
+		config := models.DefaultConfig()
+		var out bytes.Buffer
+
+		keepStartFlagValues(&out, &config, newJob(&models.StartFlags{}))
+
+		assert.Empty(t, config.Services.LocalImport.Dir)
+		assert.Empty(t, config.Services.DIMP.AnonymizationConfig)
+		assert.Empty(t, out.String())
 	})
 
 	t.Run("keeps values of the file", func(t *testing.T) {
@@ -436,9 +581,32 @@ func TestKeepStartFlagValues(t *testing.T) {
 		config.Services.LocalImport.Dir = "/file/dir"
 		config.Services.DIMP.AnonymizationConfig = "/file/anonymization.yaml"
 
-		keepStartFlagValues(&config, snapshot)
+		keepStartFlagValues(&bytes.Buffer{}, &config, newJob(&flags))
 
 		assert.Equal(t, "/file/dir", config.Services.LocalImport.Dir)
 		assert.Equal(t, "/file/anonymization.yaml", config.Services.DIMP.AnonymizationConfig)
+	})
+
+	t.Run("keeps the stored values of a job without record and names the keys", func(t *testing.T) {
+		config := models.DefaultConfig()
+		var out bytes.Buffer
+
+		keepStartFlagValues(&out, &config, newJob(nil))
+
+		assert.Equal(t, "/stored/dir", config.Services.LocalImport.Dir)
+		assert.Equal(t, "/stored/anonymization.yaml", config.Services.DIMP.AnonymizationConfig)
+		assert.Contains(t, out.String(), "services.local_import.dir")
+		assert.Contains(t, out.String(), "services.dimp.anonymization_config")
+		assert.NotContains(t, out.String(), "/stored/")
+	})
+
+	t.Run("says nothing when a job without record has no stored value", func(t *testing.T) {
+		config := models.DefaultConfig()
+		var out bytes.Buffer
+		job := &models.PipelineJob{Config: models.DefaultConfig()}
+
+		keepStartFlagValues(&out, &config, job)
+
+		assert.Empty(t, out.String())
 	})
 }

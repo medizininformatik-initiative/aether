@@ -831,9 +831,6 @@ func sendS3Upload(parent context.Context, req Request, logger *lib.Logger) (Resu
 	target := models.SendTarget{URL: s3Config.Endpoint, Bucket: s3Config.Bucket}
 	manifest := loadOrCreateManifest(manifestPath, req.JobID, target, logger)
 
-	ctx, cancel := context.WithTimeout(parent, s3Config.Timeout)
-	defer cancel()
-
 	fmt.Printf("Uploading %d file(s) to S3 bucket: %s\n\n", len(files), uploader.GetBucket())
 
 	filesUploaded := 0
@@ -846,7 +843,7 @@ func sendS3Upload(parent context.Context, req Request, logger *lib.Logger) (Resu
 		// The hash comes before the upload. If the file changes in between, the
 		// stale hash makes a resume upload the file again. A hash after the
 		// upload could make a resume skip a file whose old content is in the bucket.
-		fileSize, hash, err := hashFile(filePath)
+		fileSize, hash, err := hashFileContext(parent, filePath)
 		if err != nil {
 			return Result{}, fmt.Errorf("failed to read %s: %w", filepath.Base(filePath), err)
 		}
@@ -858,7 +855,7 @@ func sendS3Upload(parent context.Context, req Request, logger *lib.Logger) (Resu
 		}
 
 		s3Key := req.JobID + "/" + file.Name
-		if _, err := uploader.UploadFile(ctx, filePath, s3Key); err != nil {
+		if err := uploadWithTimeout(parent, s3Config.Timeout, uploader, filePath, s3Key); err != nil {
 			return Result{}, fmt.Errorf("failed to upload %s to S3: %w", filepath.Base(filePath), err)
 		}
 		filesUploaded++
@@ -886,6 +883,15 @@ func sendS3Upload(parent context.Context, req Request, logger *lib.Logger) (Resu
 		"job_id", req.JobID)
 
 	return Result{FilesProcessed: filesUploaded}, nil
+}
+
+// uploadWithTimeout uploads one file. The timeout limits this upload only, so
+// the time of a send grows with the number of files.
+func uploadWithTimeout(parent context.Context, timeout time.Duration, uploader services.S3Uploader, path, s3Key string) error {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	_, err := uploader.UploadFile(ctx, path, s3Key)
+	return err
 }
 
 // FormatSizeForTesting makes formatSize available to tests outside this package.

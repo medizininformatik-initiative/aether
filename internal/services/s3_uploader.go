@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -196,10 +197,20 @@ type MockS3Uploader struct {
 	UploadedKeys []string
 	UploadErr    error
 	ETag         string
+	// UploadDelay is the time that each upload takes. A cancelled context ends
+	// an upload early.
+	UploadDelay time.Duration
 }
 
 // UploadFile records the upload and returns the configured response.
-func (m *MockS3Uploader) UploadFile(_ context.Context, _ string, s3Key string) (string, error) {
+func (m *MockS3Uploader) UploadFile(ctx context.Context, _ string, s3Key string) (string, error) {
+	if m.UploadDelay > 0 {
+		select {
+		case <-time.After(m.UploadDelay):
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
 	if m.UploadErr != nil {
 		return "", m.UploadErr
 	}

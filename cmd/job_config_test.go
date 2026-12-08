@@ -285,7 +285,7 @@ func TestRunJobRun_AcceptsStateFileThatLacksKeysWithDefaultValues(t *testing.T) 
 	assert.Equal(t, models.JobStatusCompleted, job.Status)
 }
 
-func TestRunJobRun_RefusesChangedJobsDirBeforeTheStepRuns(t *testing.T) {
+func TestRunJobRun_UsesTheJobsDirThatLoadedTheJob(t *testing.T) {
 	for _, force := range []bool{false, true} {
 		t.Run(fmt.Sprintf("force=%t", force), func(t *testing.T) {
 			configPath, jobsDir, jobID := startPendingJob(t, localImportOnlyConfig)
@@ -293,16 +293,32 @@ func TestRunJobRun_RefusesChangedJobsDirBeforeTheStepRuns(t *testing.T) {
 			require.NoError(t, os.CopyFS(movedDir, os.DirFS(jobsDir)))
 			editConfigFile(t, configPath, jobsDir, movedDir)
 			before := readState(t, jobsDir, jobID)
-			beforeMoved := readState(t, movedDir, jobID)
 			runStepFlags(t, "local_import", force)
 
-			err := runJobRun(jobRunCmd, []string{configPath, jobID})
+			require.NoError(t, runJobRun(jobRunCmd, []string{configPath, jobID}))
 
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "jobs_dir of the config file differs from jobs_dir of the job")
-			assert.NotContains(t, err.Error(), "--force")
 			assert.Equal(t, string(before), string(readState(t, jobsDir, jobID)))
-			assert.Equal(t, string(beforeMoved), string(readState(t, movedDir, jobID)))
+			job, err := pipeline.LoadJob(movedDir, jobID)
+			require.NoError(t, err)
+			assert.Equal(t, models.JobStatusCompleted, job.Status)
+			assert.Equal(t, movedDir, job.Config.JobsDir)
+		})
+	}
+}
+
+func TestRunJobRun_AcceptsStoredJobsDirThatDiffersInSpelling(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("force=%t", force), func(t *testing.T) {
+			configPath, jobsDir, jobID := startPendingJob(t, localImportOnlyConfig)
+			rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) { job.Config.JobsDir = "jobs" })
+			runStepFlags(t, "local_import", force)
+
+			require.NoError(t, runJobRun(jobRunCmd, []string{configPath, jobID}))
+
+			job, err := pipeline.LoadJob(jobsDir, jobID)
+			require.NoError(t, err)
+			assert.Equal(t, models.JobStatusCompleted, job.Status)
+			assert.Equal(t, jobsDir, job.Config.JobsDir)
 		})
 	}
 }

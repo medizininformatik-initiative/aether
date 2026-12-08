@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -115,8 +114,10 @@ Prerequisites:
   • The job keeps a copy of the configuration. If the config file differs from
     that copy, the command stops and names the keys that differ. --force
     applies the config file to the job and runs the step with it.
-  • jobs_dir and pipeline.enabled_steps cannot change for an existing job,
-    also with --force
+  • The job runs with the jobs_dir of the config file, because the command
+    loads the job from that directory
+  • pipeline.enabled_steps cannot change for an existing job, also with
+    --force
 
 Examples:
   # Run local import step manually
@@ -529,6 +530,10 @@ func loadRunnableJob(cfgPath string, jobID string, stepName models.StepName) (*m
 		return nil, nil, fmt.Errorf("failed to load job: %w", err)
 	}
 
+	// The job loaded from this directory, so it is authoritative: a stored
+	// relative jobs_dir resolves against the working directory of an earlier run.
+	job.Config.JobsDir = config.JobsDir
+
 	if err := checkJobFitsConfig(config, job); err != nil {
 		return nil, nil, err
 	}
@@ -557,9 +562,6 @@ func checkStepCanRun(job *models.PipelineJob, stepName models.StepName) error {
 // checkJobFitsConfig refuses a config file that asks for a change that an
 // existing job cannot take. --force does not lift this refusal.
 func checkJobFitsConfig(config *models.ProjectConfig, job *models.PipelineJob) error {
-	if !sameDirectory(config.JobsDir, job.Config.JobsDir) {
-		return fmt.Errorf("jobs_dir of the config file differs from jobs_dir of the job: the jobs_dir of an existing job cannot change")
-	}
 	if !slices.Equal(config.Pipeline.EnabledSteps, jobStepNames(job)) {
 		return fmt.Errorf("pipeline.enabled_steps of the config file does not agree with the steps of the job: the steps of an existing job cannot change")
 	}
@@ -572,14 +574,6 @@ func jobStepNames(job *models.PipelineJob) []models.StepName {
 		names[i] = step.Name
 	}
 	return names
-}
-
-// sameDirectory reports whether two paths name the same directory, whatever
-// their spelling. A path that cannot be resolved names no directory.
-func sameDirectory(a, b string) bool {
-	absA, errA := filepath.Abs(a)
-	absB, errB := filepath.Abs(b)
-	return errA == nil && errB == nil && absA == absB
 }
 
 // validateStepName validates and converts step flag to StepName type

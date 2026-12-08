@@ -267,10 +267,13 @@ already exists, unless you apply it.
 - A key that an older version of aether did not write to `state.json` counts
   with its default value. It is no difference when the config file gives the
   same value.
-- `jobs_dir` and `pipeline.enabled_steps` cannot change for an existing job.
-  The command refuses a config file that changes one of them, also with
-  `--force`. The error does not suggest `--force`. The `enabled_steps` of the
-  file must name the same steps as the job, in the same order.
+- The command uses the `jobs_dir` from which it loaded the job: the `jobs_dir`
+  of the config file. It does not compare it with the `jobs_dir` in the copy,
+  and `state.json` keeps it after the run.
+- `pipeline.enabled_steps` cannot change for an existing job. The command
+  refuses a config file that changes it, also with `--force`. The error does
+  not suggest `--force`. The `enabled_steps` of the file must name the same
+  steps as the job, in the same order.
 - The start flags `--dir` and `--anonymization-config` write into the copy.
   If the config file sets no value for `services.local_import.dir` or
   `services.dimp.anonymization_config`, the value of the flag stays. This is no

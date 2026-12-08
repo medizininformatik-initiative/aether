@@ -92,13 +92,15 @@ func TestMockS3Uploader_Interface(t *testing.T) {
 	assert.Equal(t, "test-bucket", mock.GetBucket())
 
 	// Upload succeeds
-	etag, err := mock.UploadFile(context.Background(), "/path/to/file", "job/file.ndjson")
+	etagResult, err := mock.UploadFile(context.Background(), writeS3TestPayload(t), "job/file.ndjson")
+	etag := etagResult.ETag
 	require.NoError(t, err)
 	assert.NotEmpty(t, etag)
 	assert.Equal(t, []string{"job/file.ndjson"}, mock.UploadedKeys)
 
 	// Upload again
-	etag2, err := mock.UploadFile(context.Background(), "/path/to/file2", "job/file2.ndjson")
+	etag2Result, err := mock.UploadFile(context.Background(), writeS3TestPayload(t), "job/file2.ndjson")
+	etag2 := etag2Result.ETag
 	require.NoError(t, err)
 	assert.NotEqual(t, etag, etag2, "ETags should differ")
 	assert.Len(t, mock.UploadedKeys, 2)
@@ -110,7 +112,7 @@ func TestMockS3Uploader_Error(t *testing.T) {
 		UploadErr: fmt.Errorf("simulated upload failure"),
 	}
 
-	_, err := mock.UploadFile(context.Background(), "/path/to/file", "job/file.ndjson")
+	_, err := mock.UploadFile(context.Background(), writeS3TestPayload(t), "job/file.ndjson")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "simulated upload failure")
 	assert.Empty(t, mock.UploadedKeys, "no keys should be recorded on error")
@@ -122,7 +124,8 @@ func TestMockS3Uploader_CustomETag(t *testing.T) {
 		ETag:   "\"custom-etag\"",
 	}
 
-	etag, err := mock.UploadFile(context.Background(), "/path/to/file", "job/file.ndjson")
+	etagResult, err := mock.UploadFile(context.Background(), writeS3TestPayload(t), "job/file.ndjson")
+	etag := etagResult.ETag
 	require.NoError(t, err)
 	assert.Equal(t, "\"custom-etag\"", etag)
 }
@@ -157,6 +160,61 @@ func TestNewAWSS3Uploader_WithEndpointAndPathStyle(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, uploader)
 	assert.Equal(t, "my-bucket", uploader.GetBucket())
+}
+
+func TestAWSS3Uploader_GetEndpoint(t *testing.T) {
+	tests := []struct {
+		name           string
+		env            map[string]string
+		configEndpoint string
+		want           string
+	}{
+		{
+			name: "service-specific environment variable",
+			env:  map[string]string{"AWS_ENDPOINT_URL_S3": "https://s3.env.example"},
+			want: "https://s3.env.example",
+		},
+		{
+			name: "general environment variable",
+			env:  map[string]string{"AWS_ENDPOINT_URL": "https://general.env.example"},
+			want: "https://general.env.example",
+		},
+		{
+			name:           "configured endpoint wins over the environment",
+			env:            map[string]string{"AWS_ENDPOINT_URL_S3": "https://s3.env.example"},
+			configEndpoint: "https://s3.config.example",
+			want:           "https://s3.config.example",
+		},
+		{
+			name: "no endpoint is the AWS default",
+			want: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			missing := filepath.Join(t.TempDir(), "missing")
+			t.Setenv("AWS_CONFIG_FILE", missing)
+			t.Setenv("AWS_SHARED_CREDENTIALS_FILE", missing)
+			t.Setenv("AWS_ENDPOINT_URL", "")
+			t.Setenv("AWS_ENDPOINT_URL_S3", "")
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+			s3Config := models.S3Config{
+				Endpoint:        tt.configEndpoint,
+				Region:          "eu-central-1",
+				Bucket:          "test-bucket",
+				AccessKeyID:     "AKIAIOSFODNN7EXAMPLE",
+				SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+			}
+
+			uploader, err := services.NewAWSS3Uploader(s3Config, models.AuthConfig{}, models.TLSConfig{}, lib.NewLogger(lib.LogLevelError))
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.want, uploader.GetEndpoint())
+		})
+	}
 }
 
 func TestNewAWSS3Uploader_WithProxyAuth(t *testing.T) {
@@ -208,7 +266,8 @@ func TestAWSS3Uploader_UploadFile_Success(t *testing.T) {
 	testFile := filepath.Join(tmpDir, "test.ndjson")
 	require.NoError(t, os.WriteFile(testFile, []byte(`{"resourceType":"Patient","id":"1"}`+"\n"), 0644))
 
-	etag, err := uploader.UploadFile(context.Background(), testFile, "job-123/test.ndjson")
+	etagResult, err := uploader.UploadFile(context.Background(), testFile, "job-123/test.ndjson")
+	etag := etagResult.ETag
 	require.NoError(t, err)
 	assert.Equal(t, "PUT", receivedMethod)
 	assert.Contains(t, etag, "abc123")
@@ -245,7 +304,8 @@ func TestAWSS3Uploader_UploadFile_WithProxyAuth(t *testing.T) {
 	testFile := filepath.Join(tmpDir, "test.ndjson")
 	require.NoError(t, os.WriteFile(testFile, []byte("data\n"), 0644))
 
-	etag, err := uploader.UploadFile(context.Background(), testFile, "job/test.ndjson")
+	etagResult, err := uploader.UploadFile(context.Background(), testFile, "job/test.ndjson")
+	etag := etagResult.ETag
 	require.NoError(t, err)
 	assert.NotEmpty(t, etag)
 	// Verify proxy auth header was injected by proxyAuthTransport
@@ -334,7 +394,8 @@ func TestAWSS3Uploader_UploadFile_NilETag(t *testing.T) {
 	testFile := filepath.Join(tmpDir, "test.ndjson")
 	require.NoError(t, os.WriteFile(testFile, []byte("data\n"), 0644))
 
-	etag, err := uploader.UploadFile(context.Background(), testFile, "job/test.ndjson")
+	etagResult, err := uploader.UploadFile(context.Background(), testFile, "job/test.ndjson")
+	etag := etagResult.ETag
 	require.NoError(t, err)
 	// ETag should be empty when server doesn't return one
 	assert.Empty(t, etag)
@@ -398,7 +459,8 @@ func TestAWSS3Uploader_SelfSignedCert_TrustedViaCACertPath(t *testing.T) {
 	uploader, err := services.NewAWSS3Uploader(tlsS3Config(server.URL), models.AuthConfig{}, tlsConfig, logger)
 	require.NoError(t, err)
 
-	etag, err := uploader.UploadFile(context.Background(), writeS3TestPayload(t), "job/test.ndjson")
+	etagResult, err := uploader.UploadFile(context.Background(), writeS3TestPayload(t), "job/test.ndjson")
+	etag := etagResult.ETag
 	require.NoError(t, err)
 	assert.Contains(t, etag, "tls-ok")
 }
@@ -416,7 +478,8 @@ func TestAWSS3Uploader_SelfSignedCert_InsecureSkipVerify(t *testing.T) {
 	uploader, err := services.NewAWSS3Uploader(tlsS3Config(server.URL), models.AuthConfig{}, tlsConfig, logger)
 	require.NoError(t, err)
 
-	etag, err := uploader.UploadFile(context.Background(), writeS3TestPayload(t), "job/test.ndjson")
+	etagResult, err := uploader.UploadFile(context.Background(), writeS3TestPayload(t), "job/test.ndjson")
+	etag := etagResult.ETag
 	require.NoError(t, err)
 	assert.Contains(t, etag, "skipped")
 }

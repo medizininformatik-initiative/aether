@@ -110,7 +110,9 @@ func s3SendConfig() models.SendConfig {
 func installMockS3(t *testing.T) *services.MockS3Uploader {
 	t.Helper()
 	mock := &services.MockS3Uploader{Bucket: "test-bucket"}
-	send.SetS3UploaderFactoryForTesting(func(models.S3Config, models.AuthConfig, models.TLSConfig, *lib.Logger) (services.S3Uploader, error) {
+	send.SetS3UploaderFactoryForTesting(func(s3Config models.S3Config, _ models.AuthConfig, _ models.TLSConfig, _ *lib.Logger) (services.S3Uploader, error) {
+		mock.Bucket = s3Config.Bucket
+		mock.Endpoint = s3Config.Endpoint
 		return mock, nil
 	})
 	t.Cleanup(send.ResetS3UploaderFactory)
@@ -135,9 +137,9 @@ func TestSend_S3Upload_UsesJobIDAndNameAsKeyAndWritesManifest(t *testing.T) {
 	assert.Equal(t, 1, result.FilesProcessed)
 	assert.Equal(t, []string{"job-s3/sub/Patient.csv"}, mock.UploadedKeys)
 
-	manifest, err := models.LoadUploadManifest(manifestPath)
+	manifest, err := models.LoadSendManifest(manifestPath)
 	require.NoError(t, err)
-	assert.True(t, manifest.IsFileUploaded(path))
+	assert.True(t, manifest.HasRecordWithHash(filepath.Join("sub", "Patient.csv"), rawSHA256(t, path)))
 }
 
 func TestSend_S3Upload_SkipsFilesAlreadyInManifest(t *testing.T) {
@@ -149,9 +151,9 @@ func TestSend_S3Upload_SkipsFilesAlreadyInManifest(t *testing.T) {
 	writeSendFile(t, todo, "b\n")
 	manifestPath := filepath.Join(dir, "manifest.json")
 
-	manifest := models.NewUploadManifest("job-resume", "test-bucket")
-	manifest.AddUploadedFile(done, "job-resume/done.csv", "\"etag\"", 2)
-	require.NoError(t, models.SaveManifest(manifest, manifestPath))
+	manifest := models.NewSendManifest("job-resume", models.SendTarget{Bucket: "test-bucket", Region: "eu-central-1"})
+	manifest.Record("done.csv", rawSHA256(t, done))
+	require.NoError(t, models.SaveSendManifest(manifest, manifestPath))
 
 	_, err := send.Send(context.Background(), send.Request{
 		JobID:  "job-resume",
@@ -287,6 +289,12 @@ func TestSend_RejectsBrokenRequestContract(t *testing.T) {
 			wantErr: "manifest path",
 		},
 		{
+			name: "s3 file without name",
+			req: send.Request{JobID: "job", Config: s3SendConfig(), Files: []send.File{{Path: path}},
+				State: send.State{ManifestPath: filepath.Join(dir, "manifest.json")}},
+			wantErr: path,
+		},
+		{
 			name:    "transfer without manifest path",
 			req:     send.Request{JobID: "job", Config: transferSendConfig("http://127.0.0.1:1"), Files: files},
 			wantErr: "transfer manifest path",
@@ -420,9 +428,9 @@ func TestSend_TransferLoad_UploadsEachBinaryBeforeReadingNextFile(t *testing.T) 
 	require.NoError(t, rc.Close())
 	assert.Equal(t, "id\nwritten-by-server\n", string(content))
 
-	manifest, err := models.LoadTransferManifest(transferState(dir).TransferManifestPath)
+	manifest, err := models.LoadSendManifest(transferState(dir).TransferManifestPath)
 	require.NoError(t, err)
-	assert.True(t, manifest.IsUploaded("second.csv", fileSHA256Hex(t, secondPath)),
+	assert.True(t, manifest.HasRecordWithHash("second.csv", fileSHA256Hex(t, secondPath)),
 		"the manifest records the hash of the uploaded content")
 }
 

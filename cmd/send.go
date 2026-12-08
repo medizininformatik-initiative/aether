@@ -222,7 +222,7 @@ func (j *sendJob) sendFiles(logger *lib.Logger) error {
 		Config: j.config.Services.Send,
 		Retry:  j.config.Retry,
 		TLS:    j.config.TLS,
-		Files:  j.files,
+		Files:  j.source.WithHashes(j.files),
 		State: send.State{
 			ManifestPath:         models.GetUploadManifestPath(j.jobDir),
 			TransferManifestPath: models.GetTransferManifestPath(j.jobDir),

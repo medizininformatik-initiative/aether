@@ -1,6 +1,7 @@
 package send
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -141,7 +142,29 @@ func SnapshotSource(dir string, files []File) (Source, error) {
 	return snapshot, nil
 }
 
+// WithHashes returns a copy of files in which each file that the snapshot
+// lists has the hash from the snapshot.
+func (s Source) WithHashes(files []File) []File {
+	index := indexByName(s.Files)
+	hashed := make([]File, len(files))
+	for i, file := range files {
+		file.SHA256 = index[file.Name].SHA256
+		hashed[i] = file
+	}
+	return hashed
+}
+
 func hashFile(path string) (size int64, sum string, err error) {
+	return hashFileContext(context.Background(), path)
+}
+
+// hashFileContext returns the size and the hex SHA-256 of the raw bytes of the
+// file. It stops with the error of ctx when ctx ends, so a large file does not
+// delay a cancel.
+func hashFileContext(ctx context.Context, path string) (size int64, sum string, err error) {
+	if err := ctx.Err(); err != nil {
+		return 0, "", err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, "", err
@@ -149,11 +172,24 @@ func hashFile(path string) (size int64, sum string, err error) {
 	defer func() { _ = f.Close() }()
 
 	h := sha256.New()
-	size, err = io.Copy(h, f)
+	size, err = io.Copy(h, contextReader{ctx: ctx, r: f})
 	if err != nil {
 		return 0, "", err
 	}
 	return size, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// contextReader fails a read when its context has ended.
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c contextReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // Compare returns nil when current has the same directory and files as s. The

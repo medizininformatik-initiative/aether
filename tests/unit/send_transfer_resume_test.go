@@ -127,7 +127,7 @@ func TestSend_TransferLoad_ResumeToAnotherServerUploadsAllFiles(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Len(t, second.binaryIDs(), 3)
-	assert.Contains(t, warnings, "Transfer manifest is for another job or target")
+	assert.Contains(t, warnings, "Send manifest is for another job or target")
 }
 
 func TestSend_TransferLoad_ResumeToAnotherProjectUploadsAllFiles(t *testing.T) {
@@ -144,7 +144,7 @@ func TestSend_TransferLoad_ResumeToAnotherProjectUploadsAllFiles(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Len(t, server.binaryIDs(), 3)
-	assert.Contains(t, warnings, "Transfer manifest is for another job or target")
+	assert.Contains(t, warnings, "Send manifest is for another job or target")
 }
 
 func TestSend_TransferLoad_ResumeOfAnotherJobUploadsAllFiles(t *testing.T) {
@@ -161,7 +161,7 @@ func TestSend_TransferLoad_ResumeOfAnotherJobUploadsAllFiles(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Len(t, server.binaryIDs(), 3)
-	assert.Contains(t, warnings, "Transfer manifest is for another job or target")
+	assert.Contains(t, warnings, "Send manifest is for another job or target")
 }
 
 func TestSend_TransferLoad_ResumeAfterFailedDocumentReferenceUploadsOnlyTheDocumentReference(t *testing.T) {
@@ -197,7 +197,7 @@ func TestSend_TransferLoad_UnwritableManifestDoesNotStopTheSend(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 2, result.FilesProcessed)
-	assert.Contains(t, warnings, "Failed to save transfer manifest")
+	assert.Contains(t, warnings, "Failed to save send manifest")
 	assert.Equal(t, []string{"Binary", "Binary", "DocumentReference"}, server.requestKinds())
 }
 
@@ -218,7 +218,7 @@ func TestSend_TransferLoad_CorruptManifestUploadsAllFilesWithTheSameIDs(t *testi
 
 	require.NoError(t, err)
 	assert.Equal(t, 3, result.FilesProcessed)
-	assert.Contains(t, warnings, "Failed to load transfer manifest")
+	assert.Contains(t, warnings, "Failed to load send manifest")
 	assert.Equal(t, firstRun, server.binaryIDs())
 	assert.Equal(t, []string{
 		"Binary/" + firstRun[0],
@@ -306,14 +306,14 @@ func TestSend_TransferLoad_ManifestRecordsUploadedFilesAndCompletion(t *testing.
 
 	_, warnings, err := sendTransferWarnings(t, req)
 	require.NoError(t, err)
-	assert.NotContains(t, warnings, "transfer manifest")
+	assert.NotContains(t, warnings, "send manifest")
 
-	manifest, err := models.LoadTransferManifest(req.State.TransferManifestPath)
+	manifest, err := models.LoadSendManifest(req.State.TransferManifestPath)
 	require.NoError(t, err)
 	require.NotNil(t, manifest)
 	assert.Equal(t, "job-transfer", manifest.JobID)
-	assert.True(t, manifest.IsUploaded("a.csv", fileSHA256Hex(t, req.Files[0].Path)))
-	assert.True(t, manifest.IsUploaded("b.csv", fileSHA256Hex(t, req.Files[1].Path)))
+	assert.True(t, manifest.HasRecordWithHash("a.csv", fileSHA256Hex(t, req.Files[0].Path)))
+	assert.True(t, manifest.HasRecordWithHash("b.csv", fileSHA256Hex(t, req.Files[1].Path)))
 	assert.NotNil(t, manifest.CompletedAt)
 }
 

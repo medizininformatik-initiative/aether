@@ -293,3 +293,22 @@ func TestSnapshotSource_ReadErrorIsError(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "hash data.csv")
 }
+
+func TestSource_WithHashes_SetsHashOfEachFileFromSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	writeSendFile(t, filepath.Join(dir, "a.csv"), "a\n")
+	writeSendFile(t, filepath.Join(dir, "b.csv"), "b\n")
+	files, err := send.FindCSVFiles(dir)
+	require.NoError(t, err)
+	snapshot, err := send.SnapshotSource(dir, files)
+	require.NoError(t, err)
+
+	hashed := snapshot.WithHashes(files)
+
+	require.Len(t, hashed, 2)
+	for i, file := range hashed {
+		assert.Equal(t, files[i].Path, file.Path)
+		assert.Equal(t, rawSHA256(t, file.Path), file.SHA256, file.Name)
+	}
+	assert.Empty(t, files[0].SHA256, "the input stays unchanged")
+}

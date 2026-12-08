@@ -20,9 +20,17 @@ import (
 
 // S3Uploader defines the interface for uploading files to S3.
 type S3Uploader interface {
-	UploadFile(ctx context.Context, localPath, s3Key string) (etag string, err error)
+	UploadFile(ctx context.Context, localPath, s3Key string) (UploadResult, error)
 	GetBucket() string
 	GetEndpoint() string
+}
+
+// UploadResult describes the object that an upload wrote.
+type UploadResult struct {
+	ETag string
+	// SHA256 is the hex SHA-256 of the bytes that the bucket accepted.
+	SHA256 string
+	Size   int64
 }
 
 // AWSS3Uploader implements S3Uploader using the AWS SDK v2.
@@ -100,13 +108,15 @@ func NewAWSS3Uploader(s3Config models.S3Config, auth models.AuthConfig, tlsConfi
 	}, nil
 }
 
-// UploadFile uploads a local file to S3 and returns the ETag.
-func (u *AWSS3Uploader) UploadFile(ctx context.Context, localPath, s3Key string) (string, error) {
+// UploadFile uploads a local file to S3. It hashes the bytes while it sends
+// them, so the file is not read once more for the hash.
+func (u *AWSS3Uploader) UploadFile(ctx context.Context, localPath, s3Key string) (UploadResult, error) {
 	file, err := os.Open(localPath)
 	if err != nil {
-		return "", fmt.Errorf("failed to open file %s: %w", localPath, err)
+		return UploadResult{}, fmt.Errorf("failed to open file %s: %w", localPath, err)
 	}
 	defer func() { _ = file.Close() }()
+	body := newHashingBody(file)
 
 	u.logger.Debug("Uploading to S3",
 		"bucket", u.bucket,
@@ -116,10 +126,10 @@ func (u *AWSS3Uploader) UploadFile(ctx context.Context, localPath, s3Key string)
 	result, err := u.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket: aws.String(u.bucket),
 		Key:    aws.String(s3Key),
-		Body:   file,
+		Body:   body,
 	})
 	if err != nil {
-		return "", classifyS3Error(err)
+		return UploadResult{}, classifyS3Error(err)
 	}
 
 	etag := ""
@@ -132,7 +142,11 @@ func (u *AWSS3Uploader) UploadFile(ctx context.Context, localPath, s3Key string)
 		"key", s3Key,
 		"etag", etag)
 
-	return etag, nil
+	size, sum, err := body.sum()
+	if err != nil {
+		return UploadResult{}, fmt.Errorf("failed to hash file %s: %w", localPath, err)
+	}
+	return UploadResult{ETag: etag, SHA256: sum, Size: size}, nil
 }
 
 // GetBucket returns the configured S3 bucket name.
@@ -209,26 +223,42 @@ type MockS3Uploader struct {
 	// UploadDelay is the time that each upload takes. A cancelled context ends
 	// an upload early.
 	UploadDelay time.Duration
+	// BeforeUpload, when set, runs before the mock reads the file.
+	BeforeUpload func(localPath string)
 }
 
-// UploadFile records the upload and returns the configured response.
-func (m *MockS3Uploader) UploadFile(ctx context.Context, _ string, s3Key string) (string, error) {
-	if m.UploadDelay > 0 {
-		select {
-		case <-time.After(m.UploadDelay):
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
+// UploadFile records the upload and returns the configured response. It
+// reads the file at localPath for the hash, as the real upload does.
+func (m *MockS3Uploader) UploadFile(ctx context.Context, localPath string, s3Key string) (UploadResult, error) {
+	if err := ctx.Err(); err != nil {
+		return UploadResult{}, err
+	}
+	select {
+	case <-time.After(m.UploadDelay):
+	case <-ctx.Done():
+		return UploadResult{}, ctx.Err()
 	}
 	if m.UploadErr != nil {
-		return "", m.UploadErr
+		return UploadResult{}, m.UploadErr
+	}
+	if m.BeforeUpload != nil {
+		m.BeforeUpload(localPath)
+	}
+	file, err := os.Open(localPath)
+	if err != nil {
+		return UploadResult{}, fmt.Errorf("failed to open file %s: %w", localPath, err)
+	}
+	defer func() { _ = file.Close() }()
+	size, sum, err := newHashingBody(file).sum()
+	if err != nil {
+		return UploadResult{}, err
 	}
 	m.UploadedKeys = append(m.UploadedKeys, s3Key)
 	etag := m.ETag
 	if etag == "" {
 		etag = fmt.Sprintf("\"mock-etag-%d\"", len(m.UploadedKeys))
 	}
-	return etag, nil
+	return UploadResult{ETag: etag, SHA256: sum, Size: size}, nil
 }
 
 // GetBucket returns the mock bucket name.

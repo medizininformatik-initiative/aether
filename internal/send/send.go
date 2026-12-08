@@ -38,6 +38,10 @@ type File struct {
 	// EntryName is the name of the file in its transfer_load zip archive. When
 	// EntryName is empty, the name is the base name of Path.
 	EntryName string
+	// SHA256 is the hex SHA-256 of the file, if the caller knows it. An
+	// s3_upload resume then compares it with the manifest and does not read
+	// the file for this purpose.
+	SHA256 string
 }
 
 // State holds the paths where a send writes its own files.
@@ -846,35 +850,37 @@ func sendS3Upload(parent context.Context, req Request, logger *lib.Logger) (Resu
 	var totalBytes int64
 
 	for _, file := range files {
+		if err := parent.Err(); err != nil {
+			return Result{}, err
+		}
 		filePath := file.Path
 		key := manifestKey(file)
 
-		// The hash comes before the upload. If the file changes in between, the
-		// stale hash makes a resume upload the file again. A hash after the
-		// upload could make a resume skip a file whose old content is in the bucket.
-		fileSize, hash, err := hashFileContext(parent, filePath)
+		unchanged, err := matchesRecord(parent, manifest, key, file)
 		if err != nil {
 			return Result{}, fmt.Errorf("failed to read %s: %w", filepath.Base(filePath), err)
 		}
-
-		if manifest.HasRecordWithHash(key, hash) {
+		if unchanged {
 			logger.Debug("Skipping already-uploaded file", "path", filePath)
 			filesSkipped++
 			continue
 		}
 
 		s3Key := req.JobID + "/" + key
-		if err := uploadWithTimeout(parent, s3Config.Timeout, uploader, filePath, s3Key); err != nil {
+		upload, err := uploadWithTimeout(parent, s3Config.Timeout, uploader, filePath, s3Key)
+		if err != nil {
 			return Result{}, fmt.Errorf("failed to upload %s to S3: %w", filepath.Base(filePath), err)
 		}
 		filesUploaded++
-		totalBytes += fileSize
+		totalBytes += upload.Size
 
-		manifest.Record(key, hash)
+		// The record holds the hash of the bytes that the upload sent, so it
+		// matches the object in the bucket also if the file changed meanwhile.
+		manifest.Record(key, upload.SHA256)
 		saveManifestOrWarn(manifest, manifestPath, logger)
 
 		fmt.Printf("  ✓ %s → s3://%s/%s (%s)\n",
-			filepath.Base(filePath), uploader.GetBucket(), s3Key, formatSize(fileSize))
+			filepath.Base(filePath), uploader.GetBucket(), s3Key, formatSize(upload.Size))
 	}
 
 	manifest.MarkCompleted()
@@ -917,13 +923,29 @@ func fileNoun(n int) string {
 	return "files"
 }
 
+// matchesRecord tells whether the manifest has a record for the file with the
+// hash of its current content. It reads the file only if a record exists and
+// the file has no known hash.
+func matchesRecord(ctx context.Context, manifest *models.SendManifest, key string, file File) (bool, error) {
+	if !manifest.HasRecord(key) {
+		return false, nil
+	}
+	hash := file.SHA256
+	if hash == "" {
+		var err error
+		if _, hash, err = hashFileContext(ctx, file.Path); err != nil {
+			return false, err
+		}
+	}
+	return manifest.HasRecordWithHash(key, hash), nil
+}
+
 // uploadWithTimeout uploads one file. The timeout limits this upload only, so
 // the time of a send grows with the number of files.
-func uploadWithTimeout(parent context.Context, timeout time.Duration, uploader services.S3Uploader, path, s3Key string) error {
+func uploadWithTimeout(parent context.Context, timeout time.Duration, uploader services.S3Uploader, path, s3Key string) (services.UploadResult, error) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	_, err := uploader.UploadFile(ctx, path, s3Key)
-	return err
+	return uploader.UploadFile(ctx, path, s3Key)
 }
 
 // FormatSizeForTesting makes formatSize available to tests outside this package.

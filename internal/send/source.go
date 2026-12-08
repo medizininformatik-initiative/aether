@@ -142,6 +142,18 @@ func SnapshotSource(dir string, files []File) (Source, error) {
 	return snapshot, nil
 }
 
+// WithHashes returns a copy of files in which each file that the snapshot
+// lists has the hash from the snapshot.
+func (s Source) WithHashes(files []File) []File {
+	index := indexByName(s.Files)
+	hashed := make([]File, len(files))
+	for i, file := range files {
+		file.SHA256 = index[file.Name].SHA256
+		hashed[i] = file
+	}
+	return hashed
+}
+
 func hashFile(path string) (size int64, sum string, err error) {
 	return hashFileContext(context.Background(), path)
 }

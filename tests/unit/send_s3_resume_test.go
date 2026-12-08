@@ -266,6 +266,33 @@ func TestSend_S3Upload_UnreadableFileStopsSendAndKeepsEarlierRecords(t *testing.
 	assert.Equal(t, []string{"job-s3/a.csv", "job-s3/b.csv", "job-s3/c.csv"}, mock.UploadedKeys, "the resume skips a.csv")
 }
 
+func TestSend_S3Upload_RecordHoldsHashOfUploadedContentWhenFileChangesBeforeUpload(t *testing.T) {
+	mock := installMockS3(t)
+	req := s3ResumeRequest(t, "a.csv")
+	mock.BeforeUpload = func(localPath string) { writeSendFile(t, localPath, "changed\n") }
+
+	_, err := send.Send(context.Background(), req, lib.NewLogger(lib.LogLevelError))
+
+	require.NoError(t, err)
+	manifest, err := models.LoadSendManifest(req.State.ManifestPath)
+	require.NoError(t, err)
+	assert.True(t, manifest.HasRecordWithHash("a.csv", rawSHA256(t, req.Files[0].Path)))
+}
+
+func TestSend_S3Upload_ResumeUsesGivenHashAndDoesNotReadSkippedFile(t *testing.T) {
+	mock := installMockS3(t)
+	req := s3ResumeRequest(t, "a.csv", "b.csv")
+	seedS3Manifest(t, req, testBucketTarget, s3ResumeJob, req.Files[0])
+	req.Files[0].SHA256 = rawSHA256(t, req.Files[0].Path)
+	require.NoError(t, os.Remove(req.Files[0].Path))
+
+	result, err := send.Send(context.Background(), req, lib.NewLogger(lib.LogLevelError))
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"job-s3/b.csv"}, mock.UploadedKeys)
+	assert.Equal(t, 2, result.FilesProcessed)
+}
+
 func TestSend_S3Upload_RecordHoldsHashOfRawBytesOfCompressedFile(t *testing.T) {
 	installMockS3(t)
 	req := s3ResumeRequest(t)

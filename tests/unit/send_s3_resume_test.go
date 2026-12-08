@@ -227,10 +227,12 @@ func TestSend_S3Upload_ManifestInOldFormatRecordsNothing(t *testing.T) {
 			req := s3ResumeRequest(t, "a.csv")
 			require.NoError(t, os.WriteFile(req.State.ManifestPath, []byte(build(req.Files[0].Path)), 0o644))
 
-			_, err := send.Send(context.Background(), req, lib.NewLogger(lib.LogLevelError))
+			_, warnings, err := sendS3Warnings(t, req)
 
 			require.NoError(t, err)
 			assert.Equal(t, []string{"job-s3/a.csv"}, mock.UploadedKeys)
+			assert.Contains(t, warnings, "Send manifest has an old format, uploading all files again")
+			assert.NotContains(t, warnings, "Failed to load")
 			manifest, err := models.LoadSendManifest(req.State.ManifestPath)
 			require.NoError(t, err)
 			require.NotNil(t, manifest)

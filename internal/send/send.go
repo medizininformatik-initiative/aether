@@ -445,7 +445,10 @@ func collectBinaryIDs(r io.Reader, found map[string]bool) error {
 // because their content can be different.
 func loadOrCreateManifest(path, jobID string, target models.SendTarget, logger *lib.Logger) *models.SendManifest {
 	manifest, err := models.LoadSendManifest(path)
-	if err != nil {
+	switch {
+	case errors.Is(err, models.ErrOldSendManifestFormat):
+		logger.Warn("Send manifest has an old format, uploading all files again", "path", path)
+	case err != nil:
 		logger.Warn("Failed to load send manifest, starting fresh", "error", err)
 	}
 	switch {

@@ -1,7 +1,9 @@
 package models
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -90,10 +92,34 @@ func SaveSendManifest(manifest *SendManifest, path string) error {
 	return writeJSONAtomic(manifest, path)
 }
 
+// ErrOldSendManifestFormat is the error of LoadSendManifest for an s3_upload
+// manifest of an older version, which lists the files in a JSON array.
+var ErrOldSendManifestFormat = errors.New("send manifest has an old format")
+
 // LoadSendManifest loads a manifest from disk.
-// Returns nil (no error) if the file does not exist.
+// Returns nil (no error) if the file does not exist. Returns
+// ErrOldSendManifestFormat for a manifest of an older version.
 func LoadSendManifest(path string) (*SendManifest, error) {
-	return readJSONIfExists[SendManifest](path)
+	manifest, err := readJSONIfExists[SendManifest](path)
+	if err != nil && hasFilesArray(path) {
+		return nil, fmt.Errorf("%w: %s", ErrOldSendManifestFormat, path)
+	}
+	return manifest, err
+}
+
+// hasFilesArray reports whether the JSON file has "files" as an array.
+func hasFilesArray(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var probe struct {
+		Files json.RawMessage `json:"files"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return false
+	}
+	return bytes.HasPrefix(bytes.TrimSpace(probe.Files), []byte("["))
 }
 
 // GetTransferManifestPath returns the path to the transfer manifest file for a job.

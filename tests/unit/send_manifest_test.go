@@ -26,6 +26,34 @@ func TestSendManifest_LoadCorruptFileReturnsError(t *testing.T) {
 	assert.Nil(t, loaded)
 }
 
+func TestSendManifest_LoadFilesAsArrayReturnsOldFormatError(t *testing.T) {
+	for name, files := range map[string]string{
+		"with record":   `[{"local_path":"a.csv","s3_key":"job-1/a.csv"}]`,
+		"empty":         `[]`,
+		"after a space": "\n  []",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "upload_manifest.json")
+			require.NoError(t, os.WriteFile(path, []byte(`{"job_id":"job-1","files":`+files+`}`), 0o644))
+
+			loaded, err := models.LoadSendManifest(path)
+
+			assert.ErrorIs(t, err, models.ErrOldSendManifestFormat)
+			assert.Nil(t, loaded)
+		})
+	}
+}
+
+func TestSendManifest_LoadCorruptFileIsNotOldFormatError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upload_manifest.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"job_id":"job-1","files":"text"}`), 0o644))
+
+	_, err := models.LoadSendManifest(path)
+
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, models.ErrOldSendManifestFormat)
+}
+
 func TestSendManifest_TracksUploadedFiles(t *testing.T) {
 	m := models.NewSendManifest("job-1", models.SendTarget{URL: "https://dsf.example"})
 

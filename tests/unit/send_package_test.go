@@ -289,6 +289,12 @@ func TestSend_RejectsBrokenRequestContract(t *testing.T) {
 			wantErr: "manifest path",
 		},
 		{
+			name: "s3 file without name",
+			req: send.Request{JobID: "job", Config: s3SendConfig(), Files: []send.File{{Path: path}},
+				State: send.State{ManifestPath: filepath.Join(dir, "manifest.json")}},
+			wantErr: path,
+		},
+		{
 			name:    "transfer without manifest path",
 			req:     send.Request{JobID: "job", Config: transferSendConfig("http://127.0.0.1:1"), Files: files},
 			wantErr: "transfer manifest path",

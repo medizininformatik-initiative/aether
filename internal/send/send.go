@@ -32,8 +32,8 @@ import (
 type File struct {
 	// Path is the location of the file on disk.
 	Path string
-	// Name is the path relative to the input root. s3_upload uses it as the
-	// suffix of the S3 key.
+	// Name is the path relative to the input root. s3_upload requires it, and
+	// uses it as the suffix of the S3 key and as the name in the manifest.
 	Name string
 	// EntryName is the name of the file in its transfer_load zip archive. When
 	// EntryName is empty, the name is the base name of Path.
@@ -72,10 +72,18 @@ func (r Request) validate() error {
 	return r.validateState()
 }
 
-// validateState checks that the state paths that the send mode needs are set.
+// validateState checks that the state paths and the file names that the send
+// mode needs are set.
 func (r Request) validateState() error {
-	if r.Config.SendAs == models.SendModeS3Upload && r.State.ManifestPath == "" {
-		return errors.New("manifest path is empty")
+	if r.Config.SendAs == models.SendModeS3Upload {
+		if r.State.ManifestPath == "" {
+			return errors.New("manifest path is empty")
+		}
+		for _, file := range r.Files {
+			if file.Name == "" {
+				return fmt.Errorf("file %s has no name", file.Path)
+			}
+		}
 	}
 	if r.Config.DumpFailedRequests && r.State.FailedRequestsDir == "" {
 		return errors.New("failed requests directory is empty")
@@ -859,7 +867,7 @@ func sendS3Upload(parent context.Context, req Request, logger *lib.Logger) (Resu
 			continue
 		}
 
-		s3Key := req.JobID + "/" + file.Name
+		s3Key := req.JobID + "/" + key
 		if err := uploadWithTimeout(parent, s3Config.Timeout, uploader, filePath, s3Key); err != nil {
 			return Result{}, fmt.Errorf("failed to upload %s to S3: %w", filepath.Base(filePath), err)
 		}

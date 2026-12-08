@@ -159,6 +159,61 @@ func TestNewAWSS3Uploader_WithEndpointAndPathStyle(t *testing.T) {
 	assert.Equal(t, "my-bucket", uploader.GetBucket())
 }
 
+func TestAWSS3Uploader_GetEndpoint(t *testing.T) {
+	tests := []struct {
+		name           string
+		env            map[string]string
+		configEndpoint string
+		want           string
+	}{
+		{
+			name: "service-specific environment variable",
+			env:  map[string]string{"AWS_ENDPOINT_URL_S3": "https://s3.env.example"},
+			want: "https://s3.env.example",
+		},
+		{
+			name: "general environment variable",
+			env:  map[string]string{"AWS_ENDPOINT_URL": "https://general.env.example"},
+			want: "https://general.env.example",
+		},
+		{
+			name:           "configured endpoint wins over the environment",
+			env:            map[string]string{"AWS_ENDPOINT_URL_S3": "https://s3.env.example"},
+			configEndpoint: "https://s3.config.example",
+			want:           "https://s3.config.example",
+		},
+		{
+			name: "no endpoint is the AWS default",
+			want: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			missing := filepath.Join(t.TempDir(), "missing")
+			t.Setenv("AWS_CONFIG_FILE", missing)
+			t.Setenv("AWS_SHARED_CREDENTIALS_FILE", missing)
+			t.Setenv("AWS_ENDPOINT_URL", "")
+			t.Setenv("AWS_ENDPOINT_URL_S3", "")
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+			s3Config := models.S3Config{
+				Endpoint:        tt.configEndpoint,
+				Region:          "eu-central-1",
+				Bucket:          "test-bucket",
+				AccessKeyID:     "AKIAIOSFODNN7EXAMPLE",
+				SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+			}
+
+			uploader, err := services.NewAWSS3Uploader(s3Config, models.AuthConfig{}, models.TLSConfig{}, lib.NewLogger(lib.LogLevelError))
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.want, uploader.GetEndpoint())
+		})
+	}
+}
+
 func TestNewAWSS3Uploader_WithProxyAuth(t *testing.T) {
 	logger := lib.NewLogger(lib.LogLevelDebug)
 	s3Config := models.S3Config{

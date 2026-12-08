@@ -1779,7 +1779,7 @@ func TestExecuteSendStep_S3_ManifestRetry(t *testing.T) {
 	require.NoError(t, os.WriteFile(file2, []byte("data2\n"), 0644))
 
 	// Pre-create a manifest that shows file1 already uploaded
-	manifest := models.NewSendManifest(jobID, models.SendTarget{Bucket: "test-bucket"})
+	manifest := models.NewSendManifest(jobID, models.SendTarget{Bucket: "test-bucket", Region: "eu-central-1"})
 	manifest.Record("Patient.ndjson", rawSHA256(t, file1))
 	manifestPath := models.GetUploadManifestPath(jobDir)
 	require.NoError(t, models.SaveSendManifest(manifest, manifestPath))

@@ -110,7 +110,9 @@ func s3SendConfig() models.SendConfig {
 func installMockS3(t *testing.T) *services.MockS3Uploader {
 	t.Helper()
 	mock := &services.MockS3Uploader{Bucket: "test-bucket"}
-	send.SetS3UploaderFactoryForTesting(func(models.S3Config, models.AuthConfig, models.TLSConfig, *lib.Logger) (services.S3Uploader, error) {
+	send.SetS3UploaderFactoryForTesting(func(s3Config models.S3Config, _ models.AuthConfig, _ models.TLSConfig, _ *lib.Logger) (services.S3Uploader, error) {
+		mock.Bucket = s3Config.Bucket
+		mock.Endpoint = s3Config.Endpoint
 		return mock, nil
 	})
 	t.Cleanup(send.ResetS3UploaderFactory)
@@ -149,7 +151,7 @@ func TestSend_S3Upload_SkipsFilesAlreadyInManifest(t *testing.T) {
 	writeSendFile(t, todo, "b\n")
 	manifestPath := filepath.Join(dir, "manifest.json")
 
-	manifest := models.NewSendManifest("job-resume", models.SendTarget{Bucket: "test-bucket"})
+	manifest := models.NewSendManifest("job-resume", models.SendTarget{Bucket: "test-bucket", Region: "eu-central-1"})
 	manifest.Record("done.csv", rawSHA256(t, done))
 	require.NoError(t, models.SaveSendManifest(manifest, manifestPath))
 

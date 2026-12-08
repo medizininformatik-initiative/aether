@@ -22,6 +22,7 @@ import (
 type S3Uploader interface {
 	UploadFile(ctx context.Context, localPath, s3Key string) (etag string, err error)
 	GetBucket() string
+	GetEndpoint() string
 }
 
 // AWSS3Uploader implements S3Uploader using the AWS SDK v2.
@@ -139,6 +140,13 @@ func (u *AWSS3Uploader) GetBucket() string {
 	return u.bucket
 }
 
+// GetEndpoint returns the base endpoint that the client uses. Without a
+// configured endpoint, the SDK takes it from the environment or from the
+// shared AWS configuration. An empty result is the AWS endpoint of the region.
+func (u *AWSS3Uploader) GetEndpoint() string {
+	return aws.ToString(u.client.Options().BaseEndpoint)
+}
+
 // S3Error represents a classified S3 operation failure.
 type S3Error struct {
 	Message   string
@@ -194,6 +202,7 @@ func ClassifyS3ErrorForTesting(err error) *S3Error {
 // MockS3Uploader is a test double for S3Uploader.
 type MockS3Uploader struct {
 	Bucket       string
+	Endpoint     string
 	UploadedKeys []string
 	UploadErr    error
 	ETag         string
@@ -225,4 +234,9 @@ func (m *MockS3Uploader) UploadFile(ctx context.Context, _ string, s3Key string)
 // GetBucket returns the mock bucket name.
 func (m *MockS3Uploader) GetBucket() string {
 	return m.Bucket
+}
+
+// GetEndpoint returns the mock endpoint.
+func (m *MockS3Uploader) GetEndpoint() string {
+	return m.Endpoint
 }

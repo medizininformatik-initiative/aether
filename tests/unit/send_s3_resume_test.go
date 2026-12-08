@@ -16,6 +16,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/send"
+	"github.com/medizininformatik-initiative/aether/internal/services"
 )
 
 const s3ResumeJob = "job-s3"
@@ -86,7 +87,7 @@ func seedS3Manifest(t *testing.T, req send.Request, target models.SendTarget, jo
 	require.NoError(t, models.SaveSendManifest(manifest, req.State.ManifestPath))
 }
 
-var testBucketTarget = models.SendTarget{Bucket: "test-bucket"}
+var testBucketTarget = models.SendTarget{Bucket: "test-bucket", Region: "eu-central-1"}
 
 func TestSend_S3Upload_ResumeSkipsFileWithRecordedHash(t *testing.T) {
 	mock := installMockS3(t)
@@ -132,13 +133,60 @@ func TestSend_S3Upload_ResumeToAnotherEndpointUploadsAllFiles(t *testing.T) {
 	mock := installMockS3(t)
 	req := s3ResumeRequest(t, "a.csv", "b.csv")
 	req.Config.S3.Endpoint = "https://s3.one.example"
-	seedS3Manifest(t, req, models.SendTarget{URL: "https://s3.one.example", Bucket: "test-bucket"}, s3ResumeJob, req.Files...)
+	seedS3Manifest(t, req, models.SendTarget{URL: "https://s3.one.example", Bucket: "test-bucket", Region: "eu-central-1"}, s3ResumeJob, req.Files...)
 	req.Config.S3.Endpoint = "https://s3.two.example"
 
 	_, err := send.Send(context.Background(), req, lib.NewLogger(lib.LogLevelError))
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"job-s3/a.csv", "job-s3/b.csv"}, mock.UploadedKeys)
+}
+
+// installMockS3ResolvingEndpoint installs a mock uploader that reports the
+// endpoint, as an uploader does that takes the endpoint from the environment.
+func installMockS3ResolvingEndpoint(t *testing.T, endpoint string) *services.MockS3Uploader {
+	t.Helper()
+	mock := &services.MockS3Uploader{Bucket: "test-bucket", Endpoint: endpoint}
+	send.SetS3UploaderFactoryForTesting(func(models.S3Config, models.AuthConfig, models.TLSConfig, *lib.Logger) (services.S3Uploader, error) {
+		return mock, nil
+	})
+	t.Cleanup(send.ResetS3UploaderFactory)
+	return mock
+}
+
+func TestSend_S3Upload_ResumeSkipsFilesForEndpointThatTheUploaderResolved(t *testing.T) {
+	mock := installMockS3ResolvingEndpoint(t, "https://s3.env.one.example")
+	req := s3ResumeRequest(t, "a.csv", "b.csv")
+	seedS3Manifest(t, req, models.SendTarget{URL: "https://s3.env.one.example", Bucket: "test-bucket", Region: "eu-central-1"}, s3ResumeJob, req.Files...)
+
+	_, err := send.Send(context.Background(), req, lib.NewLogger(lib.LogLevelError))
+
+	require.NoError(t, err)
+	assert.Empty(t, mock.UploadedKeys)
+}
+
+func TestSend_S3Upload_ResumeToEndpointFromEnvironmentUploadsAllFiles(t *testing.T) {
+	mock := installMockS3ResolvingEndpoint(t, "https://s3.env.two.example")
+	req := s3ResumeRequest(t, "a.csv", "b.csv")
+	require.Empty(t, req.Config.S3.Endpoint)
+	seedS3Manifest(t, req, models.SendTarget{URL: "https://s3.env.one.example", Bucket: "test-bucket", Region: "eu-central-1"}, s3ResumeJob, req.Files...)
+
+	_, err := send.Send(context.Background(), req, lib.NewLogger(lib.LogLevelError))
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"job-s3/a.csv", "job-s3/b.csv"}, mock.UploadedKeys)
+}
+
+func TestSend_S3Upload_ResumeToAnotherRegionUploadsAllFiles(t *testing.T) {
+	mock := installMockS3(t)
+	req := s3ResumeRequest(t, "a.csv", "b.csv")
+	seedS3Manifest(t, req, models.SendTarget{Bucket: "test-bucket", Region: "us-east-1"}, s3ResumeJob, req.Files...)
+
+	_, warnings, err := sendS3Warnings(t, req)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"job-s3/a.csv", "job-s3/b.csv"}, mock.UploadedKeys)
+	assert.Contains(t, warnings, "Send manifest is for another job or target")
 }
 
 func TestSend_S3Upload_ResumeOfAnotherJobUploadsAllFiles(t *testing.T) {

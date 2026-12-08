@@ -828,7 +828,9 @@ func sendS3Upload(parent context.Context, req Request, logger *lib.Logger) (Resu
 		return Result{}, fmt.Errorf("failed to create S3 uploader: %w", err)
 	}
 
-	target := models.SendTarget{URL: s3Config.Endpoint, Bucket: s3Config.Bucket}
+	// The uploader reports the endpoint that the client really uses. The
+	// configured endpoint can be empty while the AWS environment sets one.
+	target := models.SendTarget{URL: uploader.GetEndpoint(), Bucket: uploader.GetBucket(), Region: s3Config.Region}
 	manifest := loadOrCreateManifest(manifestPath, req.JobID, target, logger)
 
 	fmt.Printf("Uploading %d file(s) to S3 bucket: %s\n\n", len(files), uploader.GetBucket())

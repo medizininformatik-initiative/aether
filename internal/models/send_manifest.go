@@ -20,12 +20,14 @@ type SendManifest struct {
 }
 
 // SendTarget identifies where the files of a send go. transfer_load sets URL
-// (the server URL) and ProjectIdentifier. s3_upload sets Bucket, and URL to the
-// S3 endpoint. URL is empty for AWS S3.
+// (the server URL) and ProjectIdentifier. s3_upload sets Bucket, Region, and
+// URL to the S3 endpoint that the client uses, also when the endpoint comes
+// from the environment. URL is empty for the AWS endpoint of the region.
 type SendTarget struct {
 	URL               string `json:"url,omitempty"`
 	ProjectIdentifier string `json:"project_identifier,omitempty"`
 	Bucket            string `json:"bucket,omitempty"`
+	Region            string `json:"region,omitempty"`
 }
 
 // SendFileRecord is one upload of a file that the target accepted. SHA256 is

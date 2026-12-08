@@ -31,7 +31,10 @@ type SendTarget struct {
 }
 
 // SendFileRecord is one upload of a file that the target accepted. SHA256 is
-// the hash of the file content at upload.
+// the hash of the file content at upload. The content depends on the send
+// mode. transfer_load hashes the decompressed content that goes into the zip
+// archive. s3_upload hashes the raw bytes of the file that it uploads. A send
+// compares only the records of its own mode.
 type SendFileRecord struct {
 	SHA256     string    `json:"sha256"`
 	UploadedAt time.Time `json:"uploaded_at"`

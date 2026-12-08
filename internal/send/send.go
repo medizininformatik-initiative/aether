@@ -15,7 +15,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -43,9 +42,9 @@ type File struct {
 
 // State holds the paths where a send writes its own files.
 type State struct {
-	// ManifestPath is the S3 upload manifest file.
+	// ManifestPath is the send manifest file of an s3_upload send.
 	ManifestPath string
-	// TransferManifestPath is the transfer_load manifest file.
+	// TransferManifestPath is the send manifest file of a transfer_load send.
 	TransferManifestPath string
 	// FailedRequestsDir receives the dumps of rejected requests when
 	// Config.DumpFailedRequests is set.
@@ -161,8 +160,9 @@ func putWithAuth(targetURL, contentType string, body []byte, config models.SendC
 // transferNamespace is the UUID namespace of the ids of a transfer_load send.
 var transferNamespace = uuid.NewSHA1(uuid.NameSpaceURL, []byte("https://github.com/medizininformatik-initiative/aether/transfer_load"))
 
-// transferKey is the name of a file in the transfer manifest and in its Binary id.
-func transferKey(file File) string {
+// manifestKey is the name of a file in the send manifest. A transfer_load send
+// also derives the Binary id from it.
+func manifestKey(file File) string {
 	if file.Name != "" {
 		return file.Name
 	}
@@ -172,7 +172,7 @@ func transferKey(file File) string {
 // binaryID derives the Binary id from the job and the file. Every send of the
 // job gives the same id, so a repeated PUT overwrites the Binary.
 func binaryID(jobID string, file File) string {
-	return uuid.NewSHA1(transferNamespace, []byte("Binary/"+jobID+"/"+transferKey(file))).String()
+	return uuid.NewSHA1(transferNamespace, []byte("Binary/"+jobID+"/"+manifestKey(file))).String()
 }
 
 // documentReferenceID derives the DocumentReference id from the job.
@@ -183,7 +183,7 @@ func documentReferenceID(jobID string) string {
 // sendTransferLoad sends files to a transfer FHIR server.
 // For each file: zips it, base64-encodes it, wraps it in a FHIR Binary resource
 // and uploads it. Then it uploads a DocumentReference that links all Binaries.
-// The ids derive from the job ID and the file name. The transfer manifest lists
+// The ids derive from the job ID and the file name. The send manifest lists
 // the uploaded files, so a repeated send of the job skips them.
 func sendTransferLoad(req Request, logger *lib.Logger) (Result, error) {
 	files := req.Files
@@ -192,8 +192,8 @@ func sendTransferLoad(req Request, logger *lib.Logger) (Result, error) {
 	fmt.Printf("Preparing %d file(s) for transfer...\n\n", len(files))
 
 	sendConfig := req.Config
-	target := models.TransferTarget{URL: sendConfig.URL, ProjectIdentifier: sendConfig.Transfer.ProjectIdentifier}
-	manifest := loadOrCreateTransferManifest(manifestPath, req.JobID, target, logger)
+	target := models.SendTarget{URL: sendConfig.URL, ProjectIdentifier: sendConfig.Transfer.ProjectIdentifier}
+	manifest := loadOrCreateManifest(manifestPath, req.JobID, target, logger)
 
 	logger.Debug("Uploading resources individually",
 		"binary_count", len(files),
@@ -237,8 +237,8 @@ func sendTransferLoad(req Request, logger *lib.Logger) (Result, error) {
 			return Result{}, fmt.Errorf("failed to upload Binary %s: %w", binary.id, err)
 		}
 
-		manifest.MarkUploaded(transferKey(file), binary.sha256)
-		saveTransferManifestOrWarn(manifest, manifestPath, logger)
+		manifest.Record(manifestKey(file), binary.sha256)
+		saveManifestOrWarn(manifest, manifestPath, logger)
 	}
 
 	docRef := buildDocumentReference(documentReferenceID(req.JobID), binaryIDs, sendConfig.Transfer)
@@ -249,7 +249,7 @@ func sendTransferLoad(req Request, logger *lib.Logger) (Result, error) {
 	}
 
 	manifest.MarkCompleted()
-	saveTransferManifestOrWarn(manifest, manifestPath, logger)
+	saveManifestOrWarn(manifest, manifestPath, logger)
 
 	fmt.Printf("\n✓ Transfer complete (%s)\n", transferSummary(uploaded, skipped))
 
@@ -315,15 +315,15 @@ func transferSummary(sent, skipped int) string {
 // DocumentReference are on the server. It returns, for each file, whether its
 // Binary is on the server with the current content. Only a file with a record
 // in the manifest is read in full, to compare its hash.
-func checkTransferFiles(files []File, manifest *models.TransferManifest) ([]bool, error) {
+func checkTransferFiles(files []File, manifest *models.SendManifest) ([]bool, error) {
 	onServer := make([]bool, len(files))
 	for i, file := range files {
-		key := transferKey(file)
+		key := manifestKey(file)
 		var err error
 		if manifest.HasRecord(key) {
 			var hash string
 			hash, err = contentSHA256(file.Path)
-			onServer[i] = err == nil && manifest.IsUploaded(key, hash)
+			onServer[i] = err == nil && manifest.HasRecordWithHash(key, hash)
 		} else {
 			err = checkReadable(file.Path)
 		}
@@ -360,7 +360,7 @@ func confirmOnServer(onServer []bool, ids []string, config models.SendConfig, ht
 	for i, ok := range onServer {
 		if ok && !found[ids[i]] {
 			onServer[i] = false
-			logger.Warn("Binary in the transfer manifest is not on the server, uploading it again", "id", ids[i])
+			logger.Warn("Binary in the send manifest is not on the server, uploading it again", "id", ids[i])
 		}
 	}
 }
@@ -439,32 +439,33 @@ func collectBinaryIDs(r io.Reader, found map[string]bool) error {
 	return nil
 }
 
-// loadOrCreateTransferManifest loads the transfer manifest, or starts a new one
-// when loading fails, no manifest exists, the manifest is complete, or it is
-// for another job or target. A send after a complete send uploads all files
-// again, because their content can be different.
-func loadOrCreateTransferManifest(path, jobID string, target models.TransferTarget, logger *lib.Logger) *models.TransferManifest {
-	manifest, err := models.LoadTransferManifest(path)
+// loadOrCreateManifest loads the send manifest, or starts a new one when
+// loading fails, no manifest exists, the manifest is complete, or it is for
+// another job or target. A send after a complete send uploads all files again,
+// because their content can be different.
+func loadOrCreateManifest(path, jobID string, target models.SendTarget, logger *lib.Logger) *models.SendManifest {
+	manifest, err := models.LoadSendManifest(path)
 	if err != nil {
-		logger.Warn("Failed to load transfer manifest, starting fresh", "error", err)
+		logger.Warn("Failed to load send manifest, starting fresh", "error", err)
 	}
 	switch {
 	case manifest == nil, manifest.CompletedAt != nil:
-		return models.NewTransferManifest(jobID, target)
+		return models.NewSendManifest(jobID, target)
 	case !manifest.IsFor(jobID, target):
-		logger.Warn("Transfer manifest is for another job or target, starting fresh",
-			"manifest_job_id", manifest.JobID, "manifest_url", manifest.Target.URL)
-		return models.NewTransferManifest(jobID, target)
+		logger.Warn("Send manifest is for another job or target, starting fresh",
+			"manifest_job_id", manifest.JobID, "manifest_url", manifest.Target.URL,
+			"manifest_bucket", manifest.Target.Bucket)
+		return models.NewSendManifest(jobID, target)
 	}
 	return manifest
 }
 
-// saveTransferManifestOrWarn saves the manifest and only warns on failure. The
-// ids do not depend on the manifest, so a lost manifest costs only a repeated
-// upload.
-func saveTransferManifestOrWarn(manifest *models.TransferManifest, path string, logger *lib.Logger) {
-	if err := models.SaveTransferManifest(manifest, path); err != nil {
-		logger.Warn("Failed to save transfer manifest", "error", err)
+// saveManifestOrWarn saves the manifest and only warns on failure. The
+// manifest only avoids repeated uploads, so a lost manifest costs only a
+// repeated upload.
+func saveManifestOrWarn(manifest *models.SendManifest, path string, logger *lib.Logger) {
+	if err := models.SaveSendManifest(manifest, path); err != nil {
+		logger.Warn("Failed to save send manifest", "error", err)
 	}
 }
 
@@ -812,7 +813,9 @@ func uploadDocumentReference(docRef map[string]any, config models.SendConfig, ht
 }
 
 // sendS3Upload uploads files to an S3 bucket.
-// The upload manifest lets a repeated send skip the files that it already uploaded.
+// The send manifest records each upload that the bucket accepted, with the
+// SHA-256 of the file, so a repeated send of the job skips the files that have
+// not changed.
 func sendS3Upload(parent context.Context, req Request, logger *lib.Logger) (Result, error) {
 	startTime := time.Now()
 
@@ -825,7 +828,8 @@ func sendS3Upload(parent context.Context, req Request, logger *lib.Logger) (Resu
 		return Result{}, fmt.Errorf("failed to create S3 uploader: %w", err)
 	}
 
-	manifest := loadOrCreateManifest(manifestPath, req.JobID, uploader.GetBucket(), logger)
+	target := models.SendTarget{URL: s3Config.Endpoint, Bucket: s3Config.Bucket}
+	manifest := loadOrCreateManifest(manifestPath, req.JobID, target, logger)
 
 	ctx, cancel := context.WithTimeout(parent, s3Config.Timeout)
 	defer cancel()
@@ -837,31 +841,38 @@ func sendS3Upload(parent context.Context, req Request, logger *lib.Logger) (Resu
 
 	for _, file := range files {
 		filePath := file.Path
+		key := manifestKey(file)
 
-		if manifest.IsFileUploaded(filePath) {
+		// The hash comes before the upload. If the file changes in between, the
+		// stale hash makes a resume upload the file again. A hash after the
+		// upload could make a resume skip a file whose old content is in the bucket.
+		fileSize, hash, err := hashFile(filePath)
+		if err != nil {
+			return Result{}, fmt.Errorf("failed to read %s: %w", filepath.Base(filePath), err)
+		}
+
+		if manifest.HasRecordWithHash(key, hash) {
 			logger.Debug("Skipping already-uploaded file", "path", filePath)
 			filesUploaded++
 			continue
 		}
 
 		s3Key := req.JobID + "/" + file.Name
-		fileSize, err := uploadS3File(ctx, uploader, manifest, manifestPath, s3Key, filePath)
-		if err != nil {
-			return Result{}, err
+		if _, err := uploader.UploadFile(ctx, filePath, s3Key); err != nil {
+			return Result{}, fmt.Errorf("failed to upload %s to S3: %w", filepath.Base(filePath), err)
 		}
 		filesUploaded++
 		totalBytes += fileSize
 
-		if saveErr := models.SaveManifest(manifest, manifestPath); saveErr != nil {
-			logger.Warn("Failed to save upload manifest", "error", saveErr)
-		}
+		manifest.Record(key, hash)
+		saveManifestOrWarn(manifest, manifestPath, logger)
 
 		fmt.Printf("  ✓ %s → s3://%s/%s (%s)\n",
 			filepath.Base(filePath), uploader.GetBucket(), s3Key, formatSize(fileSize))
 	}
 
 	manifest.MarkCompleted()
-	_ = models.SaveManifest(manifest, manifestPath)
+	saveManifestOrWarn(manifest, manifestPath, logger)
 
 	duration := time.Since(startTime)
 	fmt.Printf("\n✓ Uploaded %d files (%s) to s3://%s in %s\n",
@@ -875,39 +886,6 @@ func sendS3Upload(parent context.Context, req Request, logger *lib.Logger) (Resu
 		"job_id", req.JobID)
 
 	return Result{FilesProcessed: filesUploaded}, nil
-}
-
-// loadOrCreateManifest loads the upload manifest, or starts a new one when
-// loading fails or no manifest exists.
-func loadOrCreateManifest(path, jobID, bucket string, logger *lib.Logger) *models.UploadManifest {
-	manifest, err := models.LoadUploadManifest(path)
-	if err != nil {
-		logger.Warn("Failed to load upload manifest, starting fresh", "error", err)
-	}
-	if manifest == nil {
-		manifest = models.NewUploadManifest(jobID, bucket)
-	}
-	return manifest
-}
-
-// uploadS3File uploads one file and records it in the manifest. The manifest
-// is saved on failure so earlier progress is not lost. It returns the file size.
-func uploadS3File(ctx context.Context, uploader services.S3Uploader, manifest *models.UploadManifest, manifestPath, s3Key, filePath string) (int64, error) {
-	info, err := os.Stat(filePath)
-	if err != nil {
-		_ = models.SaveManifest(manifest, manifestPath)
-		return 0, fmt.Errorf("failed to stat file %s: %w", filepath.Base(filePath), err)
-	}
-	fileSize := info.Size()
-
-	etag, err := uploader.UploadFile(ctx, filePath, s3Key)
-	if err != nil {
-		_ = models.SaveManifest(manifest, manifestPath)
-		return 0, fmt.Errorf("failed to upload %s to S3: %w", filepath.Base(filePath), err)
-	}
-
-	manifest.AddUploadedFile(filePath, s3Key, etag, fileSize)
-	return fileSize, nil
 }
 
 // FormatSizeForTesting makes formatSize available to tests outside this package.

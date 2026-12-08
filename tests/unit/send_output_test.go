@@ -136,7 +136,7 @@ func TestExecuteSendStep_S3_CorruptManifestLogsWarningAndStartsFresh(t *testing.
 		require.NoError(t, os.WriteFile(models.GetUploadManifestPath(jobDir), []byte("{not json"), 0644))
 	})
 
-	assert.Contains(t, logs, "Failed to load upload manifest, starting fresh")
+	assert.Contains(t, logs, "Failed to load send manifest, starting fresh")
 	assert.Len(t, keys, 1)
 }
 
@@ -146,7 +146,7 @@ func TestExecuteSendStep_S3_ManifestSaveErrorLogsWarningAndContinues(t *testing.
 		require.NoError(t, os.MkdirAll(models.GetUploadManifestPath(jobDir)+".tmp", 0755))
 	})
 
-	assert.Contains(t, logs, "Failed to save upload manifest")
-	assert.NotContains(t, logs, "Failed to load upload manifest")
+	assert.Contains(t, logs, "Failed to save send manifest")
+	assert.NotContains(t, logs, "Failed to load send manifest")
 	assert.Len(t, keys, 1)
 }

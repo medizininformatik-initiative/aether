@@ -110,7 +110,9 @@ pipeline:
 
 1. Reads all files from input directory (recursively)
 2. Uploads each file to the configured bucket using AWS SDK v2
-3. Records the returned ETag per upload
+3. Records each uploaded file with its SHA-256 hash in `upload_manifest.json` in the job directory
+
+If an upload fails, resume the job, for example with `aether pipeline continue`. The resumed run skips a file only if the manifest has a record for it with the same SHA-256 hash as the file. If the content of a file changed, the run uploads that file again. If the bucket, the endpoint, or the job ID changed, the run ignores the manifest and uploads all files. If the manifest is lost or cannot be read, the run uploads all files again. This is also true for a manifest that an older aether version wrote. The objects keep the same keys, thus the bucket keeps no duplicate. A send after a complete send uploads all files again. aether does not check that an object is still in the bucket.
 
 ### Authentication
 

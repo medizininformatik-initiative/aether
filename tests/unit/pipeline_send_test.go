@@ -144,7 +144,7 @@ func TestExecuteSendStep_Success(t *testing.T) {
 	assert.Equal(t, models.StepStatusCompleted, sendStep.Status)
 	assert.Equal(t, 2, sendStep.FilesProcessed)
 
-	manifest, err := models.LoadTransferManifest(filepath.Join(jobDir, "transfer_manifest.json"))
+	manifest, err := models.LoadSendManifest(filepath.Join(jobDir, "transfer_manifest.json"))
 	require.NoError(t, err)
 	require.NotNil(t, manifest)
 	assert.Len(t, manifest.Files, 2)
@@ -1693,7 +1693,7 @@ func TestExecuteSendStep_S3_Success(t *testing.T) {
 
 	// Verify manifest was created
 	manifestPath := filepath.Join(jobDir, "upload_manifest.json")
-	manifest, err := models.LoadUploadManifest(manifestPath)
+	manifest, err := models.LoadSendManifest(manifestPath)
 	require.NoError(t, err)
 	require.NotNil(t, manifest)
 	assert.Equal(t, jobID, manifest.JobID)
@@ -1779,10 +1779,10 @@ func TestExecuteSendStep_S3_ManifestRetry(t *testing.T) {
 	require.NoError(t, os.WriteFile(file2, []byte("data2\n"), 0644))
 
 	// Pre-create a manifest that shows file1 already uploaded
-	manifest := models.NewUploadManifest(jobID, "test-bucket")
-	manifest.AddUploadedFile(file1, jobID+"/Patient.ndjson", "\"etag1\"", 6)
+	manifest := models.NewSendManifest(jobID, models.SendTarget{Bucket: "test-bucket"})
+	manifest.Record("Patient.ndjson", rawSHA256(t, file1))
 	manifestPath := models.GetUploadManifestPath(jobDir)
-	require.NoError(t, models.SaveManifest(manifest, manifestPath))
+	require.NoError(t, models.SaveSendManifest(manifest, manifestPath))
 
 	job := createS3SendTestJob(jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)

@@ -135,9 +135,9 @@ func TestSend_S3Upload_UsesJobIDAndNameAsKeyAndWritesManifest(t *testing.T) {
 	assert.Equal(t, 1, result.FilesProcessed)
 	assert.Equal(t, []string{"job-s3/sub/Patient.csv"}, mock.UploadedKeys)
 
-	manifest, err := models.LoadUploadManifest(manifestPath)
+	manifest, err := models.LoadSendManifest(manifestPath)
 	require.NoError(t, err)
-	assert.True(t, manifest.IsFileUploaded(path))
+	assert.True(t, manifest.HasRecordWithHash(filepath.Join("sub", "Patient.csv"), rawSHA256(t, path)))
 }
 
 func TestSend_S3Upload_SkipsFilesAlreadyInManifest(t *testing.T) {
@@ -149,9 +149,9 @@ func TestSend_S3Upload_SkipsFilesAlreadyInManifest(t *testing.T) {
 	writeSendFile(t, todo, "b\n")
 	manifestPath := filepath.Join(dir, "manifest.json")
 
-	manifest := models.NewUploadManifest("job-resume", "test-bucket")
-	manifest.AddUploadedFile(done, "job-resume/done.csv", "\"etag\"", 2)
-	require.NoError(t, models.SaveManifest(manifest, manifestPath))
+	manifest := models.NewSendManifest("job-resume", models.SendTarget{Bucket: "test-bucket"})
+	manifest.Record("done.csv", rawSHA256(t, done))
+	require.NoError(t, models.SaveSendManifest(manifest, manifestPath))
 
 	_, err := send.Send(context.Background(), send.Request{
 		JobID:  "job-resume",
@@ -420,9 +420,9 @@ func TestSend_TransferLoad_UploadsEachBinaryBeforeReadingNextFile(t *testing.T) 
 	require.NoError(t, rc.Close())
 	assert.Equal(t, "id\nwritten-by-server\n", string(content))
 
-	manifest, err := models.LoadTransferManifest(transferState(dir).TransferManifestPath)
+	manifest, err := models.LoadSendManifest(transferState(dir).TransferManifestPath)
 	require.NoError(t, err)
-	assert.True(t, manifest.IsUploaded("second.csv", fileSHA256Hex(t, secondPath)),
+	assert.True(t, manifest.HasRecordWithHash("second.csv", fileSHA256Hex(t, secondPath)),
 		"the manifest records the hash of the uploaded content")
 }
 

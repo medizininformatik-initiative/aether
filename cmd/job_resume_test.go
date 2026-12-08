@@ -224,11 +224,14 @@ func TestRunJobRun_RefusesJobThatAnotherProcessHolds(t *testing.T) {
 
 func TestRunJobRun_RefusesJobThatAnotherProcessHoldsBeforePreflight(t *testing.T) {
 	configPath, jobsDir, jobID, _ := startFlatteningJob(t)
+	closedURL := closedURLForTest(t)
 	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {
 		setStepStatus(job, models.StepWait, models.StepStatusCompleted)
-		job.Config.Services.Flattening.ServiceURL = closedURLForTest(t)
-		job.Config.Retry = models.RetryConfig{MaxAttempts: 1, InitialBackoffMs: 1, MaxBackoffMs: 1}
+		editConfigFile(t, configPath, job.Config.Services.Flattening.ServiceURL, closedURL)
+		job.Config.Services.Flattening.ServiceURL = closedURL
+		job.Config.Retry = models.RetryConfig{MaxAttempts: 1, InitialBackoffMs: 1, MaxBackoffMs: 2}
 	})
+	appendToConfigFile(t, configPath, "retry:\n  max_attempts: 1\n  initial_backoff_ms: 1\n  max_backoff_ms: 2\n")
 	lockJob(t, jobsDir, jobID)
 	runStepFlags(t, "flattening", false)
 
@@ -333,6 +336,8 @@ func TestRunJobRun_RejectsImportStepForOtherInputTypeBeforePreflight(t *testing.
 		"services:\n  torch:\n    base_url: \""+torchURL+"\"\n"+
 		"jobs_dir: \""+jobsDir+"\"\n"), 0o644))
 	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {
+		job.Steps = append(job.Steps, models.PipelineStep{Name: models.StepTorchImport, Status: models.StepStatusPending})
+		job.Config.Pipeline.EnabledSteps = append(job.Config.Pipeline.EnabledSteps, models.StepTorchImport)
 		job.Config.Services.TORCH.BaseURL = torchURL
 		job.InputType = models.InputTypeHTTP
 		job.InputSource = "https://example.com/bundle.ndjson"

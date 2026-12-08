@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/mattn/go-runewidth"
@@ -109,6 +112,11 @@ Prerequisites:
   • Prerequisite steps must be completed (e.g., import before dimp)
   • Job must exist and be in a valid state
   • An already-completed step is not re-run unless --force is passed
+  • The job keeps a copy of the configuration. If the config file differs from
+    that copy, the command stops and names the keys that differ. --force
+    applies the config file to the job and runs the step with it.
+  • jobs_dir and pipeline.enabled_steps cannot change for an existing job,
+    also with --force
 
 Examples:
   # Run local import step manually
@@ -117,7 +125,8 @@ Examples:
   # Run DIMP pseudonymization step
   aether job run aether.yaml abc123 --step dimp
 
-  # Re-run an already-completed step
+  # Re-run an already-completed step, or apply a corrected config file
+  # to the job and run the step with it
   aether job run aether.yaml abc123 --step dimp --force
 
 Error Handling:
@@ -176,7 +185,7 @@ func init() {
 	if err := jobRunCmd.MarkFlagRequired("step"); err != nil {
 		panic(fmt.Sprintf("failed to mark 'step' flag as required: %v", err))
 	}
-	jobRunCmd.Flags().BoolVar(&forceFlag, "force", false, "Re-run the step even if it has already completed")
+	jobRunCmd.Flags().BoolVar(&forceFlag, "force", false, "Re-run the step even if it has already completed, and apply the config file to the job")
 }
 
 func runJobList(cmd *cobra.Command, args []string) error {
@@ -419,7 +428,7 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err := refuseCompletedStep(*job, stepName, forceFlag); err != nil {
+	if err := refuseBlockedRun(config, job, jobID, stepName); err != nil {
 		return err
 	}
 
@@ -433,7 +442,7 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 	}
 	defer releaseJobLock(lock, logger)
 
-	if err := runJobPreflight(config.JobsDir, jobID, preflight.ForStep(*job, stepName), logger); err != nil {
+	if err := prepareLockedRun(job, config, stepName, logger); err != nil {
 		return err
 	}
 
@@ -448,6 +457,65 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 	fmt.Printf("\n✓ Step '%s' completed successfully\n", stepName)
 
 	return nil
+}
+
+// refuseBlockedRun stops a run of a completed step and a run with a config file
+// that differs from the job, unless --force is set.
+func refuseBlockedRun(config *models.ProjectConfig, job *models.PipelineJob, jobID string, stepName models.StepName) error {
+	if err := refuseCompletedStep(*job, stepName, forceFlag); err != nil {
+		return err
+	}
+	return refuseUnforcedConfigChange(config, jobID, forceFlag)
+}
+
+// prepareLockedRun applies the config file to the job when --force is set, and
+// runs the preflight of the step. The caller holds the job lock.
+func prepareLockedRun(job *models.PipelineJob, config *models.ProjectConfig, stepName models.StepName, logger *lib.Logger) error {
+	if forceFlag {
+		if err := applyConfigToJob(job, config); err != nil {
+			return err
+		}
+	}
+	return runJobPreflight(config.JobsDir, job.JobID, preflight.ForStep(*job, stepName), logger)
+}
+
+// reconcileConfigWithJob copies the values of the start flags of the job into
+// config, and returns the keys in which config then differs from the
+// configuration that the job keeps.
+func reconcileConfigWithJob(config *models.ProjectConfig, jobID string) ([]string, error) {
+	snapshot, err := services.LoadJobConfigSnapshot(config.JobsDir, jobID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load job configuration: %w", err)
+	}
+	keepStartFlagValues(config, *snapshot)
+	return models.DiffConfigKeys(*snapshot, *config), nil
+}
+
+// applyConfigToJob replaces the configuration that the job keeps, which the
+// preflight and the step read, and saves the job. The caller holds the job
+// lock.
+func applyConfigToJob(job *models.PipelineJob, config *models.ProjectConfig) error {
+	job.Config = *config
+	if err := pipeline.UpdateJob(config.JobsDir, job); err != nil {
+		return fmt.Errorf("failed to save job state: %w", err)
+	}
+	return nil
+}
+
+// refuseUnforcedConfigChange stops a run without --force when the config file
+// differs from the configuration of the job. The error names keys only,
+// because the configuration holds credentials. It reconciles config also with
+// --force, because the start flag values must be in the config that the job
+// gets.
+func refuseUnforcedConfigChange(config *models.ProjectConfig, jobID string, force bool) error {
+	keys, err := reconcileConfigWithJob(config, jobID)
+	if err != nil {
+		return err
+	}
+	if len(keys) == 0 || force {
+		return nil
+	}
+	return fmt.Errorf("the config file differs from the configuration that the job keeps in these keys: %s\n\nAdd --force to apply the config file to the job", strings.Join(keys, ", "))
 }
 
 // loadRunnableJob loads the configuration and the job. It checks that the step
@@ -468,18 +536,57 @@ func loadRunnableJob(cfgPath string, jobID string, stepName models.StepName) (*m
 		return nil, nil, fmt.Errorf("failed to load job: %w", err)
 	}
 
+	if err := checkJobFitsConfig(config, job); err != nil {
+		return nil, nil, err
+	}
+
 	fmt.Printf("Job: %s\n", job.JobID)
 	fmt.Printf("Executing step: %s\n\n", stepName)
 
-	if canRun, prerequisite := models.CanRunStep(*job, stepName); !canRun {
-		return nil, nil, fmt.Errorf("cannot run step '%s': prerequisite step '%s' must be completed first", stepName, prerequisite)
-	}
-	if isImportStep(stepName) {
-		if err := validateImportStepMatchesInput(job, stepName); err != nil {
-			return nil, nil, err
-		}
+	if err := checkStepCanRun(job, stepName); err != nil {
+		return nil, nil, err
 	}
 	return config, job, nil
+}
+
+// checkStepCanRun checks the prerequisite step, and for an import step the
+// input type of the job.
+func checkStepCanRun(job *models.PipelineJob, stepName models.StepName) error {
+	if canRun, prerequisite := models.CanRunStep(*job, stepName); !canRun {
+		return fmt.Errorf("cannot run step '%s': prerequisite step '%s' must be completed first", stepName, prerequisite)
+	}
+	if isImportStep(stepName) {
+		return validateImportStepMatchesInput(job, stepName)
+	}
+	return nil
+}
+
+// checkJobFitsConfig refuses a config file that asks for a change that an
+// existing job cannot take. --force does not lift this refusal.
+func checkJobFitsConfig(config *models.ProjectConfig, job *models.PipelineJob) error {
+	if !sameDirectory(config.JobsDir, job.Config.JobsDir) {
+		return fmt.Errorf("jobs_dir of the config file differs from jobs_dir of the job: the jobs_dir of an existing job cannot change")
+	}
+	if !slices.Equal(config.Pipeline.EnabledSteps, jobStepNames(job)) {
+		return fmt.Errorf("pipeline.enabled_steps of the config file does not agree with the steps of the job: the steps of an existing job cannot change")
+	}
+	return nil
+}
+
+func jobStepNames(job *models.PipelineJob) []models.StepName {
+	names := make([]models.StepName, len(job.Steps))
+	for i, step := range job.Steps {
+		names[i] = step.Name
+	}
+	return names
+}
+
+// sameDirectory reports whether two paths name the same directory, whatever
+// their spelling. A path that cannot be resolved names no directory.
+func sameDirectory(a, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && absA == absB
 }
 
 // validateStepName validates and converts step flag to StepName type

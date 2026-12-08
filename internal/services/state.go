@@ -45,14 +45,9 @@ func GetJobLogFilePath(jobsBaseDir string, jobID string) string {
 // LoadJobState reads a job's state from disk
 // Returns error if file doesn't exist or can't be parsed
 func LoadJobState(jobsBaseDir string, jobID string) (*models.PipelineJob, error) {
-	statePath := GetStateFilePath(jobsBaseDir, jobID)
-
-	data, err := os.ReadFile(statePath)
+	data, err := readStateFile(jobsBaseDir, jobID)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("job not found: %s", jobID)
-		}
-		return nil, fmt.Errorf("failed to read job state: %w", err)
+		return nil, err
 	}
 
 	var job models.PipelineJob
@@ -72,6 +67,40 @@ func LoadJobState(jobsBaseDir string, jobID string) (*models.PipelineJob, error)
 	}
 
 	return &job, nil
+}
+
+func readStateFile(jobsBaseDir string, jobID string) ([]byte, error) {
+	data, err := os.ReadFile(GetStateFilePath(jobsBaseDir, jobID))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("job not found: %s", jobID)
+		}
+		return nil, fmt.Errorf("failed to read job state: %w", err)
+	}
+	return data, nil
+}
+
+// LoadJobConfigSnapshot reads the configuration that a job keeps in its state
+// file. A key that the state file lacks gets its default value, as in a
+// configuration file. LoadJobState cannot tell this case from an explicit
+// zero value, because it decodes into a zero struct. A state file from an
+// older version of aether lacks the keys that a later version added.
+func LoadJobConfigSnapshot(jobsBaseDir string, jobID string) (*models.ProjectConfig, error) {
+	data, err := readStateFile(jobsBaseDir, jobID)
+	if err != nil {
+		return nil, err
+	}
+
+	config := models.DefaultConfig()
+	// The enabled steps of a job are explicit, as in a configuration file.
+	config.Pipeline.EnabledSteps = nil
+	state := struct {
+		Config *models.ProjectConfig `json:"config"`
+	}{Config: &config}
+	if err := json.Unmarshal(data, &state); err != nil {
+		return nil, fmt.Errorf("failed to parse job state: %w", err)
+	}
+	return &config, nil
 }
 
 // SaveJobState writes a job's state to disk with atomic write

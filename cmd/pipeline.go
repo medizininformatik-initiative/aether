@@ -276,6 +276,7 @@ func checkCRTDLArgument(crtdlPath string) error {
 	return nil
 }
 
+// Each key that this function sets needs a copy in keepStartFlagValues.
 func applyStartFlags(config *models.ProjectConfig) {
 	if localImportDir != "" {
 		config.Services.LocalImport.Dir = localImportDir
@@ -285,6 +286,19 @@ func applyStartFlags(config *models.ProjectConfig) {
 	// anonymization YAML without the flag.
 	if anonymizationConfig != "" {
 		config.Services.DIMP.AnonymizationConfig = anonymizationConfig
+	}
+}
+
+// keepStartFlagValues copies the values that the start flags --dir and
+// --anonymization-config wrote into the configuration of the job into config,
+// when the config file sets no value for them. A later command has no flag, so
+// without this copy the config file would erase the value of the flag.
+func keepStartFlagValues(config *models.ProjectConfig, snapshot models.ProjectConfig) {
+	if config.Services.LocalImport.Dir == "" {
+		config.Services.LocalImport.Dir = snapshot.Services.LocalImport.Dir
+	}
+	if config.Services.DIMP.AnonymizationConfig == "" {
+		config.Services.DIMP.AnonymizationConfig = snapshot.Services.DIMP.AnonymizationConfig
 	}
 }
 

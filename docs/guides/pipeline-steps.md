@@ -90,3 +90,8 @@ resets every step after it to pending — its output is now stale — so the job
 does not become `completed` until you re-run those downstream steps (or resume
 the pipeline). The state file holds `in_progress`, but no process runs the job
 after the command exits, thus `job list` shows the job as `stopped`.
+
+A job keeps a copy of the configuration. If you correct the config file after
+the job starts, `job run` stops and names the keys that differ. Add `--force`
+to apply the config file to the job. See "Configuration of the job" in the
+[CLI reference](../api-reference/cli-commands.md#aether-job-run).

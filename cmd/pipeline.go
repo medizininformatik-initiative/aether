@@ -276,6 +276,7 @@ func checkCRTDLArgument(crtdlPath string) error {
 	return nil
 }
 
+// Each key that this function sets needs a copy in keepStartFlagValues.
 func applyStartFlags(config *models.ProjectConfig) {
 	if localImportDir != "" {
 		config.Services.LocalImport.Dir = localImportDir
@@ -285,6 +286,41 @@ func applyStartFlags(config *models.ProjectConfig) {
 	// anonymization YAML without the flag.
 	if anonymizationConfig != "" {
 		config.Services.DIMP.AnonymizationConfig = anonymizationConfig
+	}
+}
+
+// keepStartFlagValues copies the values that the start flags --dir and
+// --anonymization-config gave the job into config, when the config file sets no
+// value for them. A later command has no flag, so without this copy the config
+// file would erase the value of the flag. A value that came from the config
+// file is not copied: removing it from the file is a difference.
+//
+// A job without a record of its start flags cannot tell the two cases apart. It
+// keeps the stored value, because dropping an anonymization config silently is
+// the harmful direction, and it tells that to out.
+func keepStartFlagValues(out io.Writer, config *models.ProjectConfig, job *models.PipelineJob) {
+	flags, recorded := startFlagsOf(job)
+	keepStartFlagValue(out, "services.local_import.dir", &config.Services.LocalImport.Dir, flags.LocalImportDir, recorded)
+	keepStartFlagValue(out, "services.dimp.anonymization_config", &config.Services.DIMP.AnonymizationConfig, flags.AnonymizationConfig, recorded)
+}
+
+func startFlagsOf(job *models.PipelineJob) (models.StartFlags, bool) {
+	if job.StartFlags != nil {
+		return *job.StartFlags, true
+	}
+	return models.StartFlags{
+		LocalImportDir:      job.Config.Services.LocalImport.Dir,
+		AnonymizationConfig: job.Config.Services.DIMP.AnonymizationConfig,
+	}, false
+}
+
+func keepStartFlagValue(out io.Writer, key string, fileValue *string, flagValue string, recorded bool) {
+	if *fileValue != "" || flagValue == "" {
+		return
+	}
+	*fileValue = flagValue
+	if !recorded {
+		_, _ = fmt.Fprintf(out, "Note: the job has no record of its start flags; keeping the stored value of %s because the config file sets none\n", key)
 	}
 }
 
@@ -324,7 +360,8 @@ func createStartJob(config *models.ProjectConfig, crtdlPath, inputSource string,
 	}
 
 	logger.Info("Creating new pipeline job", "crtdl", crtdlPath, "input", inputSource, "localImportDir", config.Services.LocalImport.Dir)
-	job, err := pipeline.CreateJob(jobID, inputSource, crtdlPath, *config, logger)
+	flags := models.StartFlags{LocalImportDir: localImportDir, AnonymizationConfig: anonymizationConfig}
+	job, err := pipeline.CreateJob(jobID, inputSource, crtdlPath, *config, logger, pipeline.WithStartFlags(flags))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create job: %w", err)
 	}

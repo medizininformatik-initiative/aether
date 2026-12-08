@@ -45,17 +45,12 @@ func GetJobLogFilePath(jobsBaseDir string, jobID string) string {
 // LoadJobState reads a job's state from disk
 // Returns error if file doesn't exist or can't be parsed
 func LoadJobState(jobsBaseDir string, jobID string) (*models.PipelineJob, error) {
-	statePath := GetStateFilePath(jobsBaseDir, jobID)
-
-	data, err := os.ReadFile(statePath)
+	data, err := readStateFile(jobsBaseDir, jobID)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("job not found: %s", jobID)
-		}
-		return nil, fmt.Errorf("failed to read job state: %w", err)
+		return nil, err
 	}
 
-	var job models.PipelineJob
+	job := newJobDecodeTarget()
 	if err := json.Unmarshal(data, &job); err != nil {
 		return nil, fmt.Errorf("failed to parse job state: %w", err)
 	}
@@ -72,6 +67,29 @@ func LoadJobState(jobsBaseDir string, jobID string) (*models.PipelineJob, error)
 	}
 
 	return &job, nil
+}
+
+func readStateFile(jobsBaseDir string, jobID string) ([]byte, error) {
+	data, err := os.ReadFile(GetStateFilePath(jobsBaseDir, jobID))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("job not found: %s", jobID)
+		}
+		return nil, fmt.Errorf("failed to read job state: %w", err)
+	}
+	return data, nil
+}
+
+// newJobDecodeTarget returns the job that a state file decodes into. A key
+// that the state file lacks keeps its default value, as in a configuration
+// file. A state file from an older version of aether lacks the keys that a
+// later version added. Each call allocates its own default values, so a decode
+// cannot write into a value that another call shares.
+func newJobDecodeTarget() models.PipelineJob {
+	config := models.DefaultConfig()
+	// The enabled steps of a job are explicit, as in a configuration file.
+	config.Pipeline.EnabledSteps = nil
+	return models.PipelineJob{Config: config}
 }
 
 // SaveJobState writes a job's state to disk with atomic write

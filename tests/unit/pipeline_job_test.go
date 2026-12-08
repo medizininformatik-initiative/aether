@@ -574,3 +574,25 @@ func TestCreateJob_CRTDLFlagOnlyNoPositional(t *testing.T) {
 	assert.Equal(t, filepath.Join(jobsDir, job.JobID, "crtdl.json"), job.CRTDLPath,
 		"CRTDLPath must point at the prepared CRTDL inside jobDir")
 }
+
+func TestCreateJob_SavesTheStartFlagsWithTheJob(t *testing.T) {
+	tmpDir := t.TempDir()
+	config := models.ProjectConfig{
+		JobsDir: filepath.Join(tmpDir, "jobs"),
+		Pipeline: models.PipelineConfig{
+			EnabledSteps: []models.StepName{models.StepLocalImport},
+		},
+		Services: models.ServiceConfig{
+			LocalImport: models.LocalImportConfig{Dir: filepath.Join(tmpDir, "data")},
+		},
+	}
+	flags := models.StartFlags{LocalImportDir: filepath.Join(tmpDir, "data"), AnonymizationConfig: "anon.yaml"}
+
+	job, err := pipeline.CreateJob(models.GenerateJobID(), "", "", config, lib.NewLogger(lib.LogLevelError), pipeline.WithStartFlags(flags))
+	require.NoError(t, err)
+
+	stored, err := pipeline.LoadJob(config.JobsDir, job.JobID)
+	require.NoError(t, err)
+	require.NotNil(t, stored.StartFlags)
+	assert.Equal(t, flags, *stored.StartFlags)
+}

@@ -231,7 +231,8 @@ aether job run <config> <job-id> --step <step-name>
 
 **Options:**
 - `--step` - Step to execute (required)
-- `--force` - Re-run the step even if it has already completed
+- `--force` - Re-run the step even if it has already completed. Also apply the
+  config file to the job (see "Configuration of the job" below)
 
 **Valid steps:** `torch`, `local_import`, `http_import`, `dimp`, `validation`, `flattening`, `send`
 
@@ -246,6 +247,49 @@ output the later steps consumed (outputs are not diffed, so this is
 conservative). The command itself re-runs only the target step; the invalidated
 downstream steps stay pending until you re-run them — either with another `job
 run --step` or by resuming the pipeline.
+
+**Configuration of the job:** The job keeps a copy of the configuration in its
+state file `state.json`. The step and the preflight checks read this copy, not
+the config file. Thus a change in the config file has no effect on a job that
+already exists, unless you apply it.
+
+- Without `--force`, the command compares the config file with the copy. If they
+  differ, the command stops before the preflight checks and before the step. It names the keys that differ, for example
+  `services.dimp.url`. It never prints values, because the configuration holds
+  credentials.
+- With `--force`, the command replaces the copy with the config file. It does
+  this for every step status, before the preflight checks. It names the keys
+  that change, but not their values. The step then runs with the new values,
+  and `state.json` keeps them.
+- The command loads the job and compares it only while it holds the job lock.
+  Thus it does not use a job state that another process changed.
+- The comparison covers the whole configuration, including the changes that
+  `AETHER_` environment variables make. A value that only an environment
+  variable changes is a difference too.
+- A key that an older version of aether did not write to `state.json` counts
+  with its default value. It is no difference when the config file gives the
+  same value.
+- The command uses the `jobs_dir` from which it loaded the job: the `jobs_dir`
+  of the config file. It does not compare it with the `jobs_dir` in the copy,
+  and `state.json` keeps it after the run.
+- `pipeline.enabled_steps` cannot change for an existing job. The command
+  refuses a config file that changes it, also with `--force`. The error does
+  not suggest `--force`. The `enabled_steps` of the file must name the same
+  steps as the job, in the same order. The error names the steps of the job
+  and the steps of the file.
+- The start flags `--dir` and `--anonymization-config` write into the copy,
+  and the job records their values in `state.json`. If the config file sets no
+  value for `services.local_import.dir` or `services.dimp.anonymization_config`,
+  the value of the flag stays. This is no difference, also with `--force`. A
+  value that came from the config file does not stay: if you remove it from the
+  file, the key is a difference, and `--force` empties it. If the config file
+  sets a different value, that value is a difference. `--force` applies it and
+  forgets the value of the flag.
+- A job from an older version of aether has no record of its start flags. The
+  command keeps the stored value of these two keys when the config file sets
+  none, and prints a note that names the key.
+
+`aether pipeline continue` does not apply the config file. It uses the copy.
 
 **Job status after a manual run:** The job-level status is always derived from
 its steps. While a `--force` re-run runs, the job reads `in_progress` (visible in
@@ -266,7 +310,8 @@ aether job run aether.yaml abc-123-def --step dimp
 # Run import step manually
 aether job run aether.yaml abc-123-def --step local_import
 
-# Re-run an already-completed step
+# Re-run an already-completed step, or apply a corrected config file
+# to the job and run the step with it
 aether job run aether.yaml abc-123-def --step dimp --force
 ```
 

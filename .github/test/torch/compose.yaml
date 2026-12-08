@@ -16,7 +16,7 @@ services:
         - torch
   torch:
     restart: unless-stopped
-    image: ghcr.io/medizininformatik-initiative/torch:1.1.2@sha256:dd08cfe4a2d2c784b39b98f113c78dde870b2bb9ec275fd391236c5ab04ed194
+    image: ghcr.io/medizininformatik-initiative/torch:1.2.0-alpha.1@sha256:c155037c56a79538f0df5cb0190f4fb773df9d98915102d12badc41d2f06095f
     # image: torch:latest
     networks: [ "aether", "torch" ]
     ports:

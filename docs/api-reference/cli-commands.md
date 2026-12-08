@@ -254,13 +254,15 @@ the config file. Thus a change in the config file has no effect on a job that
 already exists, unless you apply it.
 
 - Without `--force`, the command compares the config file with the copy. If they
-  differ, the command stops before it takes the job lock, before the preflight
-  checks and before the step. It names the keys that differ, for example
+  differ, the command stops before the preflight checks and before the step. It names the keys that differ, for example
   `services.dimp.url`. It never prints values, because the configuration holds
   credentials.
 - With `--force`, the command replaces the copy with the config file. It does
-  this for every step status, before the preflight checks. The step then runs
-  with the new values, and `state.json` keeps them.
+  this for every step status, before the preflight checks. It names the keys
+  that change, but not their values. The step then runs with the new values,
+  and `state.json` keeps them.
+- The command loads the job and compares it only while it holds the job lock.
+  Thus it does not use a job state that another process changed.
 - The comparison covers the whole configuration, including the changes that
   `AETHER_` environment variables make. A value that only an environment
   variable changes is a difference too.
@@ -273,7 +275,8 @@ already exists, unless you apply it.
 - `pipeline.enabled_steps` cannot change for an existing job. The command
   refuses a config file that changes it, also with `--force`. The error does
   not suggest `--force`. The `enabled_steps` of the file must name the same
-  steps as the job, in the same order.
+  steps as the job, in the same order. The error names the steps of the job
+  and the steps of the file.
 - The start flags `--dir` and `--anonymization-config` write into the copy,
   and the job records their values in `state.json`. If the config file sets no
   value for `services.local_import.dir` or `services.dimp.anonymization_config`,

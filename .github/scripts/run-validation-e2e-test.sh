@@ -82,6 +82,7 @@ docker compose exec -T aether-runner sh -c "
     \"services\": {
       \"validation\": {
         \"url\": \"http://fhir-validator:8080\",
+        \"fail_on_error\": false,
         \"max_concurrent_requests\": 2,
         \"bundle_chunk_size_mb\": 10
       }
@@ -110,7 +111,8 @@ echo "  Validator: http://fhir-validator:8080 (internal)"
 echo ""
 
 # Run the pipeline continue command.
-# Config sets fail_on_error: false, so the pipeline should succeed.
+# The stored job config in state.json sets fail_on_error: false, so the
+# pipeline should succeed.
 # Report files capture all OperationOutcomes for review.
 PIPELINE_EXIT=0
 OUTPUT=$(docker compose exec -T aether-runner /app/aether pipeline continue aether-validation.yaml "$JOB_ID" 2>&1) || PIPELINE_EXIT=$?

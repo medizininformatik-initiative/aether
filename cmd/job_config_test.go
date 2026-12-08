@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
@@ -541,6 +542,57 @@ func TestPipelineStart_RecordsEmptyStartFlagsWhenTheFileGivesTheValues(t *testin
 	require.NoError(t, err)
 	require.NotNil(t, job.StartFlags)
 	assert.Equal(t, models.StartFlags{}, *job.StartFlags)
+}
+
+func TestRunJobRun_ForceNamesTheKeysThatItReplacesButNoValues(t *testing.T) {
+	configPath, _, jobID := startPendingJob(t, fullConfigBody)
+	editConfigFile(t, configPath, "dimp-password", "new-dimp-secret")
+	runStepFlags(t, "local_import", true)
+
+	out, err := runJobRunCapturing(t, configPath, jobID)
+
+	require.NoError(t, err)
+	assert.Contains(t, out, "services.dimp.auth.password")
+	assert.NotContains(t, out, "new-dimp-secret")
+	assert.NotContains(t, out, "dimp-password\"")
+}
+
+func TestRunJobRun_NamesTheStepsOfTheJobWhenEnabledStepsDiffer(t *testing.T) {
+	configPath, _, jobID := startPendingJob(t, localImportWaitConfig)
+	editConfigFile(t, configPath, "    - local_import\n    - wait\n", "    - local_import\n")
+	runStepFlags(t, "local_import", false)
+
+	err := runJobRun(jobRunCmd, []string{configPath, jobID})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "The job has the steps local_import, wait, in this order")
+	assert.Contains(t, err.Error(), "The config file enables local_import.")
+}
+
+// changeJobBeforeLock changes the job after job run first loads it and before
+// job run takes the job lock, as another process can do.
+func changeJobBeforeLock(t *testing.T, jobsDir, jobID string, change func(*models.PipelineJob)) {
+	t.Helper()
+	acquire := acquireJobLock
+	t.Cleanup(func() { acquireJobLock = acquire })
+	acquireJobLock = func(dir, id string, logger *lib.Logger) (*services.JobLock, error) {
+		rewriteJob(t, jobsDir, jobID, change)
+		return acquire(dir, id, logger)
+	}
+}
+
+func TestRunJobRun_ForceKeepsAChangeThatAnotherProcessMadeBeforeTheLock(t *testing.T) {
+	configPath, jobsDir, jobID := startPendingJob(t, fullConfigBody)
+	editConfigFile(t, configPath, "max_attempts: 3\n  initial_backoff_ms", "max_attempts: 8\n  initial_backoff_ms")
+	changeJobBeforeLock(t, jobsDir, jobID, func(job *models.PipelineJob) { job.CancelledTORCHJobID = "torch-job-7" })
+	runStepFlags(t, "local_import", true)
+
+	require.NoError(t, runJobRun(jobRunCmd, []string{configPath, jobID}))
+
+	job, err := pipeline.LoadJob(jobsDir, jobID)
+	require.NoError(t, err)
+	assert.Equal(t, "torch-job-7", job.CancelledTORCHJobID)
+	assert.Equal(t, 8, job.Config.Retry.MaxAttempts)
 }
 
 func TestKeepStartFlagValues(t *testing.T) {

@@ -360,14 +360,10 @@ func createStartJob(config *models.ProjectConfig, crtdlPath, inputSource string,
 	}
 
 	logger.Info("Creating new pipeline job", "crtdl", crtdlPath, "input", inputSource, "localImportDir", config.Services.LocalImport.Dir)
-	job, err := pipeline.CreateJob(jobID, inputSource, crtdlPath, *config, logger)
+	flags := models.StartFlags{LocalImportDir: localImportDir, AnonymizationConfig: anonymizationConfig}
+	job, err := pipeline.CreateJob(jobID, inputSource, crtdlPath, *config, logger, pipeline.WithStartFlags(flags))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create job: %w", err)
-	}
-
-	job.StartFlags = &models.StartFlags{LocalImportDir: localImportDir, AnonymizationConfig: anonymizationConfig}
-	if err := pipeline.UpdateJob(config.JobsDir, job); err != nil {
-		return nil, fmt.Errorf("failed to record the start flags: %w", err)
 	}
 
 	lib.LogJobCreated(logger, job.JobID, inputSource)

@@ -28,7 +28,7 @@ import (
 //     falls back to config.Services.LocalImport.Dir
 //
 // Returns the created job with initialized steps.
-func CreateJob(jobID string, inputSource string, crtdlPath string, config models.ProjectConfig, logger *lib.Logger) (*models.PipelineJob, error) {
+func CreateJob(jobID string, inputSource string, crtdlPath string, config models.ProjectConfig, logger *lib.Logger, opts ...JobOption) (*models.PipelineJob, error) {
 	inputType, err := detectJobInputType(inputSource, config.Services.LocalImport.Dir, logger)
 	if err != nil {
 		return nil, err
@@ -61,6 +61,9 @@ func CreateJob(jobID string, inputSource string, crtdlPath string, config models
 		Steps:       models.InitializeSteps(config.Pipeline.EnabledSteps),
 		Config:      config,
 	}
+	for _, opt := range opts {
+		opt(job)
+	}
 
 	if err := job.Validate(); err != nil {
 		return nil, fmt.Errorf("failed to create valid job: %w", err)
@@ -71,6 +74,14 @@ func CreateJob(jobID string, inputSource string, crtdlPath string, config models
 	}
 
 	return job, nil
+}
+
+// JobOption sets a value of a new job before CreateJob saves it.
+type JobOption func(*models.PipelineJob)
+
+// WithStartFlags records the values of the start flags in the new job.
+func WithStartFlags(flags models.StartFlags) JobOption {
+	return func(job *models.PipelineJob) { job.StartFlags = &flags }
 }
 
 // detectJobInputType derives the input type from the provided source. An empty

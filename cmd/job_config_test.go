@@ -113,7 +113,7 @@ func TestJobConfigSnapshot_AgreesWithTheFileThatStartedTheJob(t *testing.T) {
 	assert.Empty(t, models.DiffConfigKeys(job.Config, *config))
 }
 
-func TestRunJobRun_RunsWithoutForceWhenTheFileIsUnchanged(t *testing.T) {
+func TestRunJobRun_RunsWithoutApplyConfigWhenTheFileIsUnchanged(t *testing.T) {
 	configPath, jobsDir, jobID := startJobFor(t, fullConfigBody)
 	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {
 		reopenJob(job)
@@ -164,7 +164,7 @@ func readState(t *testing.T, jobsDir, jobID string) []byte {
 	return data
 }
 
-func TestRunJobRun_RefusesChangedFileWithoutForceAndNamesKeysOnly(t *testing.T) {
+func TestRunJobRun_RefusesChangedFileWithoutApplyConfigAndNamesKeysOnly(t *testing.T) {
 	configPath, jobsDir, jobID := startPendingJob(t, fullConfigBody)
 	editConfigFile(t, configPath, "dimp-password", "new-dimp-secret")
 	editConfigFile(t, configPath, "MII-PROJECT", "NEW-PROJECT")
@@ -175,7 +175,8 @@ func TestRunJobRun_RefusesChangedFileWithoutForceAndNamesKeysOnly(t *testing.T) 
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "services.dimp.auth.password, services.send.transfer.project_identifier")
-	assert.Contains(t, err.Error(), "--force")
+	assert.Contains(t, err.Error(), "--apply-config")
+	assert.NotContains(t, err.Error(), "--force")
 	for _, value := range []string{"dimp-password", "new-dimp-secret", "MII-PROJECT", "NEW-PROJECT"} {
 		assert.NotContains(t, err.Error(), value)
 	}
@@ -246,6 +247,83 @@ func TestRunJobRun_ForceRunsTheStepWithTheConfigFileAndKeepsItInTheJob(t *testin
 	job, err := pipeline.LoadJob(jobsDir, jobID)
 	require.NoError(t, err)
 	assert.Equal(t, newDIMP.URL, job.Config.Services.DIMP.URL)
+}
+
+func applyConfigFlags(t *testing.T, apply bool) {
+	t.Helper()
+	old := applyConfigFlag
+	t.Cleanup(func() { applyConfigFlag = old })
+	applyConfigFlag = apply
+}
+
+func TestRunJobRun_ApplyConfigRunsTheStepWithTheConfigFileAndKeepsItInTheJob(t *testing.T) {
+	oldDIMP, oldRequests := echoDIMP(t)
+	newDIMP, newRequests := echoDIMP(t)
+	configPath, jobsDir, jobID := startDIMPJob(t, oldDIMP.URL)
+	editConfigFile(t, configPath, oldDIMP.URL, newDIMP.URL)
+	oldBefore := oldRequests.Load()
+	oldDIMP.Close()
+	runStepFlags(t, "dimp", false)
+	applyConfigFlags(t, true)
+	var out bytes.Buffer
+	jobRunCmd.SetOut(&out)
+	t.Cleanup(func() { jobRunCmd.SetOut(nil) })
+
+	require.NoError(t, runJobRun(jobRunCmd, []string{configPath, jobID}))
+
+	assert.Equal(t, oldBefore, oldRequests.Load())
+	assert.Positive(t, newRequests.Load())
+	assert.Contains(t, out.String(), "services.dimp.url")
+	job, err := pipeline.LoadJob(jobsDir, jobID)
+	require.NoError(t, err)
+	assert.Equal(t, newDIMP.URL, job.Config.Services.DIMP.URL)
+}
+
+func TestRunJobRun_ApplyConfigRefusesCompletedStepWithoutCleanAndKeepsTheStateFile(t *testing.T) {
+	configPath, jobsDir, jobID := startJobFor(t, fullConfigBody)
+	editConfigFile(t, configPath, "max_attempts: 3\n  initial_backoff_ms", "max_attempts: 8\n  initial_backoff_ms")
+	before := readState(t, jobsDir, jobID)
+	runStepFlags(t, "local_import", false)
+	applyConfigFlags(t, true)
+
+	err := runJobRun(jobRunCmd, []string{configPath, jobID})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "pass --clean to delete its output and run it again")
+	assert.Equal(t, string(before), string(readState(t, jobsDir, jobID)))
+}
+
+func TestRunJobRun_ApplyConfigWithCleanAppliesTheFileAndRunsACompletedStep(t *testing.T) {
+	configPath, jobsDir, jobID := startJobFor(t, fullConfigBody)
+	editConfigFile(t, configPath, "max_attempts: 3\n  initial_backoff_ms", "max_attempts: 8\n  initial_backoff_ms")
+	stale := writeJobFile(t, jobsDir, jobID, "import", "extra.ndjson")
+	runStepFlags(t, "local_import", false)
+	applyConfigFlags(t, true)
+	cleanFlags(t, true)
+
+	require.NoError(t, runJobRun(jobRunCmd, []string{configPath, jobID}))
+
+	assert.NoFileExists(t, stale)
+	job, err := pipeline.LoadJob(jobsDir, jobID)
+	require.NoError(t, err)
+	assert.Equal(t, 8, job.Config.Retry.MaxAttempts)
+	assert.Equal(t, models.JobStatusCompleted, job.Status)
+}
+
+func TestRunJobRun_ForceAloneAppliesTheConfigAndRunsACompletedStepWithoutOutput(t *testing.T) {
+	configPath, jobsDir, jobID := startJobFor(t, fullConfigBody)
+	require.NoError(t, os.RemoveAll(filepath.Join(jobsDir, jobID, "import")))
+	editConfigFile(t, configPath, "max_attempts: 3\n  initial_backoff_ms", "max_attempts: 8\n  initial_backoff_ms")
+	runStepFlags(t, "local_import", true)
+
+	require.NoError(t, runJobRun(jobRunCmd, []string{configPath, jobID}))
+
+	job, err := pipeline.LoadJob(jobsDir, jobID)
+	require.NoError(t, err)
+	assert.Equal(t, 8, job.Config.Retry.MaxAttempts)
+	hasOutput, err := lib.DirHasEntries(filepath.Join(jobsDir, jobID, "import"))
+	require.NoError(t, err)
+	assert.True(t, hasOutput, "the step ran")
 }
 
 func TestRunJobRun_ForceReplacesTheConfigOfTheJobForEveryStepStatus(t *testing.T) {
@@ -346,6 +424,7 @@ func TestRunJobRun_RefusesEnabledStepsThatDifferFromTheStepsOfTheJob(t *testing.
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), "pipeline.enabled_steps of the config file does not agree with the steps of the job")
 				assert.NotContains(t, err.Error(), "--force")
+				assert.NotContains(t, err.Error(), "--apply-config")
 				assert.Equal(t, string(before), string(readState(t, jobsDir, jobID)))
 			})
 		}

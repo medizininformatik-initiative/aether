@@ -241,17 +241,17 @@ func TestRunJobRun_RefusesJobThatAnotherProcessHoldsBeforePreflight(t *testing.T
 	assert.Contains(t, err.Error(), "cannot execute step")
 }
 
-func TestRunJobRun_RefusesCompletedStepWithoutForce(t *testing.T) {
+func TestRunJobRun_RefusesCompletedStepWithoutCleanOrForce(t *testing.T) {
 	configPath, _, jobID := startJobFor(t, localImportOnlyConfig)
 	runStepFlags(t, "local_import", false)
 
 	err := runJobRun(jobRunCmd, []string{configPath, jobID})
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "pass --force to re-run")
+	assert.Contains(t, err.Error(), "pass --clean to delete its output and run it again")
 }
 
-func TestRunJobRun_RerunsCompletedStepWithForce(t *testing.T) {
+func TestRunJobRun_RerunsCompletedStepWithForceAndClean(t *testing.T) {
 	configPath, jobsDir, jobID := startJobFor(t, localImportOnlyConfig)
 	runStepFlags(t, "local_import", true)
 	cleanFlags(t, true)
@@ -327,7 +327,7 @@ func TestRunJobRun_RefusesCompletedStepBeforePreflight(t *testing.T) {
 	err := runJobRun(jobRunCmd, []string{configPath, jobID})
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "pass --force to re-run")
+	assert.Contains(t, err.Error(), "pass --clean to delete its output and run it again")
 }
 
 func TestRunJobRun_RejectsImportStepForOtherInputTypeBeforePreflight(t *testing.T) {

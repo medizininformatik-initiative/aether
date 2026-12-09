@@ -251,12 +251,12 @@ func TestExecuteStepManually_ForceRerunOfMidStepInvalidatesDownstream(t *testing
 	assert.Equal(t, models.JobStatusInProgress, persisted.Status)
 }
 
-// TestExecuteStepManually_BlocksCompletedStepWithoutForce proves that
-// `aether job run --step dimp` without --force on an already-completed step fails
+// TestExecuteStepManually_BlocksCompletedStepWithoutRerun proves that
+// `aether job run --step dimp` without --clean or --force on an already-completed step fails
 // fast with a clear error, but does NOT mutate or persist job state: the block is
 // a pre-execution guard (nothing ran), so the job must not be marked failed and
 // the completed step must stay clean.
-func TestExecuteStepManually_BlocksCompletedStepWithoutForce(t *testing.T) {
+func TestExecuteStepManually_BlocksCompletedStepWithoutRerun(t *testing.T) {
 	jobsDir := t.TempDir()
 	jobID := "550e8400-e29b-41d4-a716-446655440000"
 	require.NoError(t, os.MkdirAll(filepath.Join(jobsDir, jobID), 0o755))
@@ -286,7 +286,7 @@ func TestExecuteStepManually_BlocksCompletedStepWithoutForce(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already completed")
-	assert.Contains(t, err.Error(), "--force")
+	assert.Contains(t, err.Error(), "--clean")
 
 	// The pipeline never ran, so the job must not be marked failed and the
 	// in-memory state must be untouched.

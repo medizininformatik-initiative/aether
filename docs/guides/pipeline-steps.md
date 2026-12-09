@@ -84,20 +84,19 @@ aether pipeline status aether.yaml <job-id>
 aether pipeline continue aether.yaml <job-id>
 ```
 
-Completed steps are not re-run. To re-run a completed step manually, use
-`aether job run <config> <job-id> --step <step> --force`. Forcing a re-run also
+Completed steps are not run again. To run a completed step again manually, use
+`aether job run <config> <job-id> --step <step> --clean`. A re-run also
 resets every step after it to pending — its output is now stale — so the job
 does not become `completed` until you re-run those downstream steps (or resume
 the pipeline). The state file holds `in_progress`, but no process runs the job
 after the command exits, thus `job list` shows the job as `stopped`.
 
 The `dimp` and `validation` steps skip each file that already has output. Thus
-`--force` alone on a completed step stops when the output directory of the
-step or of a later step is not empty. Add `--clean` to delete the output of the step and of all later steps
-before the re-run. See "Output of a re-run" in the
+`--clean` deletes the output of the step and of all later steps before the
+re-run, so that the step processes all input files again. See "Output of a re-run" in the
 [CLI reference](../api-reference/cli-commands.md#aether-job-run).
 
 A job keeps a copy of the configuration. If you correct the config file after
-the job starts, `job run` stops and names the keys that differ. Add `--force`
+the job starts, `job run` stops and names the keys that differ. Add `--apply-config`
 to apply the config file to the job. See "Configuration of the job" in the
 [CLI reference](../api-reference/cli-commands.md#aether-job-run).

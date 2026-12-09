@@ -595,6 +595,22 @@ func TestRunJobRun_ForceKeepsAChangeThatAnotherProcessMadeBeforeTheLock(t *testi
 	assert.Equal(t, 8, job.Config.Retry.MaxAttempts)
 }
 
+func TestRunJobRun_ForceKeepsAStepStatusThatAnotherProcessSavedBeforeTheLock(t *testing.T) {
+	configPath, jobsDir, jobID := startPendingJob(t, localImportWaitConfig)
+	changeJobBeforeLock(t, jobsDir, jobID, func(job *models.PipelineJob) {
+		setStepStatus(job, models.StepWait, models.StepStatusCompleted)
+	})
+	runStepFlags(t, "local_import", true)
+
+	require.NoError(t, runJobRun(jobRunCmd, []string{configPath, jobID}))
+
+	job, err := pipeline.LoadJob(jobsDir, jobID)
+	require.NoError(t, err)
+	wait, ok := models.GetStepByName(*job, models.StepWait)
+	require.True(t, ok)
+	assert.Equal(t, models.StepStatusCompleted, wait.Status)
+}
+
 func TestKeepStartFlagValues(t *testing.T) {
 	stored := models.DefaultConfig()
 	stored.Services.LocalImport.Dir = "/stored/dir"

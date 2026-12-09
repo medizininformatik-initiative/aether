@@ -33,7 +33,7 @@ func FuzzParseDuration(f *testing.F) {
 		// Only an ISO 8601 string can start with "P"; Go format never does.
 		if strings.HasPrefix(s, "P") {
 			if d < 0 {
-				t.Skipf("known defect (issue #647): ParseDuration(%q) = %v, an overflow of the day or hour component", s, d)
+				t.Fatalf("ParseDuration(%q) = %v: an accepted ISO 8601 duration is negative", s, d)
 			}
 			// Fractional seconds below 1ns legitimately round to zero, so skip inputs with a point.
 			if d == 0 && !strings.Contains(s, ".") && strings.ContainsAny(s, "123456789") {

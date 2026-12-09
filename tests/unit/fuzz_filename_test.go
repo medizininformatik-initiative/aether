@@ -28,9 +28,6 @@ func FuzzCompressedFilename(f *testing.F) {
 		// IsCompressedFile decides whether the suffix is present. If it says yes,
 		// GetUncompressedFilename must remove something.
 		if lib.IsCompressedFile(name) && lib.GetUncompressedFilename(name) == name {
-			if !strings.HasSuffix(name, lib.CompressedFileExtension) {
-				t.Skipf("known defect (issue #648): the suffix of %q is not lowercase, so nothing is stripped", name)
-			}
 			t.Fatalf("IsCompressedFile(%q) is true, but GetUncompressedFilename strips nothing", name)
 		}
 
@@ -45,11 +42,13 @@ func FuzzCompressedFilename(f *testing.F) {
 // compressed and an uncompressed copy of the same resource file as a pair.
 //
 // Invariant: if two accepted FHIR file names differ only by the compression
-// suffix, DetectDuplicateFHIRFiles reports an error.
+// suffix or by the case of the extensions, DetectDuplicateFHIRFiles reports an
+// error.
 func FuzzDetectDuplicateFHIRFiles(f *testing.F) {
 	f.Add("Patient.ndjson\nPatient.ndjson.zst")
 	f.Add("Patient.ndjson\nPatient.NDJSON.ZST")
 	f.Add("Patient.ndjson\nCondition.ndjson")
+	f.Add("Patient.ndjson\npatient.ndjson.zst")
 	f.Add("")
 
 	f.Fuzz(func(t *testing.T, joined string) {
@@ -69,29 +68,26 @@ func FuzzDetectDuplicateFHIRFiles(f *testing.F) {
 			return
 		}
 
-		// Build the expected answer with a case-insensitive normalization, and
-		// record whether the missed pair differs only by the case of the suffix.
+		// Two names are one file when they differ only by the .zst suffix or by
+		// the case of the extensions. The case of the stem is significant.
 		seen := make(map[string]string)
-		wantDuplicate, caseOnly := false, true
+		wantDuplicate := false
 		for _, name := range files {
 			base := filepath.Base(name)
-			key := strings.TrimSuffix(strings.ToLower(base), ".zst")
+			key := base
+			if n := len(key) - len(".zst"); n >= 0 && strings.EqualFold(key[n:], ".zst") {
+				key = key[:n]
+			}
+			key = key[:len(key)-len(".ndjson")]
 			if prev, ok := seen[key]; ok && prev != base {
 				wantDuplicate = true
-				if strings.HasSuffix(base, ".zst") == strings.HasSuffix(strings.ToLower(base), ".zst") &&
-					strings.HasSuffix(prev, ".zst") == strings.HasSuffix(strings.ToLower(prev), ".zst") {
-					caseOnly = false
-				}
 			}
 			seen[key] = base
 		}
 		if !wantDuplicate {
 			return
 		}
-		if caseOnly {
-			t.Skipf("known defect (issue #648): %q holds a compressed and an uncompressed copy that differ by the case of the suffix", files)
-		}
-		t.Fatalf("DetectDuplicateFHIRFiles(%q) returned no error, but the list holds a compressed and an uncompressed copy of one file", files)
+		t.Fatalf("DetectDuplicateFHIRFiles(%q) returned no error, but two names in the list are one file", files)
 	})
 }
 

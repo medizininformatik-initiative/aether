@@ -1,11 +1,13 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -106,6 +108,53 @@ func TestRunJobRun_ForceRunsCompletedStepWhoseOutputDirectoryHasNoContent(t *tes
 	}
 }
 
+func executeJobRun(t *testing.T, configPath, jobID string, flags ...string) (string, string, error) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	rootCmd.SetOut(&stdout)
+	rootCmd.SetErr(&stderr)
+	rootCmd.SetArgs(append([]string{"job", "run", configPath, jobID, "--step", "local_import"}, flags...))
+	t.Cleanup(func() {
+		rootCmd.SetArgs(nil)
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+		for _, name := range []string{"step", "force", "clean", "apply-config"} {
+			flag := jobRunCmd.Flags().Lookup(name)
+			require.NoError(t, flag.Value.Set(flag.DefValue))
+			flag.Changed = false
+		}
+	})
+	err := rootCmd.Execute()
+	return stdout.String(), stderr.String(), err
+}
+
+func TestJobRunCommand_ForceFlagWarnsOnStderrAndNamesTheNewFlags(t *testing.T) {
+	configPath, jobsDir, jobID := startJobFor(t, localImportOnlyConfig)
+	require.NoError(t, os.RemoveAll(filepath.Join(jobsDir, jobID, "import")))
+
+	stdout, stderr, err := executeJobRun(t, configPath, jobID, "--force")
+
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "--force is deprecated")
+	assert.Contains(t, stderr, "--apply-config")
+	assert.Contains(t, stderr, "--clean")
+	assert.NotContains(t, stdout, "deprecated")
+}
+
+func TestJobRunCommand_DoesNotWarnWithoutForce(t *testing.T) {
+	for _, flags := range [][]string{{}, {"--clean"}, {"--apply-config"}} {
+		t.Run(strings.Join(flags, " "), func(t *testing.T) {
+			configPath, _, jobID := startPendingJob(t, localImportOnlyConfig)
+
+			stdout, stderr, err := executeJobRun(t, configPath, jobID, flags...)
+
+			require.NoError(t, err)
+			assert.NotContains(t, stderr, "deprecated")
+			assert.NotContains(t, stdout, "deprecated")
+		})
+	}
+}
+
 func TestRunJobRun_CleanRefusesWaitDirectoryWithContentAndDeletesNothing(t *testing.T) {
 	configPath, jobsDir, jobID := startJobFor(t, localImportWaitConfig)
 	waitFile := writeJobFile(t, jobsDir, jobID, "import_wait", "staged.ndjson")
@@ -135,6 +184,34 @@ func TestJobRunCmd_RegistersCleanFlagThatSetsCleanFlag(t *testing.T) {
 	assert.True(t, cleanFlag)
 	assert.Equal(t, "false", flag.DefValue)
 	assert.Contains(t, flag.Usage, "Delete the output of the step and of all later steps")
+}
+
+func TestJobRunCmd_RegistersApplyConfigFlagThatSetsApplyConfigFlag(t *testing.T) {
+	applyConfigFlags(t, false)
+	flag := jobRunCmd.Flags().Lookup("apply-config")
+	require.NotNil(t, flag)
+
+	require.NoError(t, jobRunCmd.Flags().Set("apply-config", "true"))
+	t.Cleanup(func() { _ = jobRunCmd.Flags().Set("apply-config", "false") })
+
+	assert.True(t, applyConfigFlag)
+	assert.Equal(t, "false", flag.DefValue)
+}
+
+func TestRunJobRun_CleanWithoutApplyConfigRefusesChangedFileAndDeletesNothing(t *testing.T) {
+	configPath, jobsDir, jobID := startJobFor(t, fullConfigBody)
+	output := writeJobFile(t, jobsDir, jobID, "import", "extra.ndjson")
+	editConfigFile(t, configPath, "max_attempts: 3\n  initial_backoff_ms", "max_attempts: 8\n  initial_backoff_ms")
+	before := readState(t, jobsDir, jobID)
+	runStepFlags(t, "local_import", false)
+	cleanFlags(t, true)
+
+	err := runJobRun(jobRunCmd, []string{configPath, jobID})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--apply-config")
+	assert.FileExists(t, output)
+	assert.Equal(t, string(before), string(readState(t, jobsDir, jobID)))
 }
 
 func TestRunJobRun_CleanRemovesPartialOutputOfAFailedStepAndRunsIt(t *testing.T) {
@@ -175,7 +252,7 @@ func TestRunJobRun_CleanPrintsTheDirectoriesWithContentBeforeItDeletesThem(t *te
 		require.NoError(t, runJobRun(jobRunCmd, []string{configPath, jobID}))
 	})
 
-	assert.Contains(t, out, "Deleting the content of these directories:\n  "+filepath.Join(jobsDir, jobID, "dimp")+"\n")
+	assert.Contains(t, out, "--clean deletes the content of these directories after the preflight checks:\n  "+filepath.Join(jobsDir, jobID, "dimp")+"\n")
 	assert.NotContains(t, out, filepath.Join(jobsDir, jobID, "import")+"\n")
 }
 
@@ -209,19 +286,18 @@ func TestRunJobRun_WithoutFlagsSkipsInputFilesThatHaveOutputOnAStepThatIsNotComp
 	assert.Equal(t, "content", string(content), "the step skips the input file that has output")
 }
 
-func TestRunJobRun_CleanWithoutForceRefusesCompletedStep(t *testing.T) {
+func TestRunJobRun_CleanAloneDeletesTheOutputAndRunsACompletedStep(t *testing.T) {
 	configPath, jobsDir, jobID := startJobFor(t, localImportOnlyConfig)
 	output := writeJobFile(t, jobsDir, jobID, "import", "extra.ndjson")
-	before := readState(t, jobsDir, jobID)
 	runStepFlags(t, "local_import", false)
 	cleanFlags(t, true)
 
-	err := runJobRun(jobRunCmd, []string{configPath, jobID})
+	require.NoError(t, runJobRun(jobRunCmd, []string{configPath, jobID}))
 
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "pass --force to re-run")
-	assert.FileExists(t, output)
-	assert.Equal(t, string(before), string(readState(t, jobsDir, jobID)))
+	assert.NoFileExists(t, output)
+	job, err := pipeline.LoadJob(jobsDir, jobID)
+	require.NoError(t, err)
+	assert.Equal(t, models.JobStatusCompleted, job.Status)
 }
 
 func TestRunJobRun_CleanKeepsTheWaitDirectoryThatTheStepReads(t *testing.T) {
@@ -380,10 +456,88 @@ func TestRunJobRun_CleanLeavesNoOpenDeletion(t *testing.T) {
 	assert.Empty(t, job.PendingCleanDirs)
 }
 
-func TestRunJobRun_CleanCountsDownOnATerminalBeforeItChangesAnything(t *testing.T) {
+func stopRequests(t *testing.T, alreadyRequested bool) func() {
+	t.Helper()
+	old := newStopRequestCheck
+	t.Cleanup(func() { newStopRequestCheck = old })
+	requested := alreadyRequested
+	newStopRequestCheck = func(string, string) func() bool { return func() bool { return requested } }
+	return func() { requested = true }
+}
+
+func TestRunJobRun_CleanStopsWhenAStopIsRequestedDuringTheCountdown(t *testing.T) {
 	dimp, _ := echoDIMP(t)
 	configPath, jobsDir, jobID := startDIMPJob(t, dimp.URL)
 	stale := writeJobFile(t, jobsDir, jobID, "dimp", "dimped_patients.ndjson.zst")
+	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {
+		setStepStatus(job, models.StepDIMP, models.StepStatusCompleted)
+	})
+	before := readState(t, jobsDir, jobID)
+	runStepFlags(t, "dimp", false)
+	cleanFlags(t, true)
+	requestStop := stopRequests(t, false)
+	oldTerm, oldTick := cleanIsTerminal, cleanCountdownTick
+	t.Cleanup(func() { cleanIsTerminal, cleanCountdownTick = oldTerm, oldTick })
+	cleanIsTerminal = func() bool { return true }
+	cleanCountdownTick = func(time.Duration) { requestStop() }
+
+	var err error
+	captureStdout(t, func() { err = runJobRun(jobRunCmd, []string{configPath, jobID}) })
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "aether job stop asked to stop the job before --clean deleted the output")
+	assert.FileExists(t, stale)
+	assert.Equal(t, string(before), string(readState(t, jobsDir, jobID)))
+}
+
+func TestRunJobRun_CleanStopsWhenAStopIsAlreadyRequestedWithoutATerminal(t *testing.T) {
+	dimp, _ := echoDIMP(t)
+	configPath, jobsDir, jobID := startDIMPJob(t, dimp.URL)
+	stale := writeJobFile(t, jobsDir, jobID, "dimp", "dimped_patients.ndjson.zst")
+	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {
+		setStepStatus(job, models.StepDIMP, models.StepStatusCompleted)
+	})
+	before := readState(t, jobsDir, jobID)
+	runStepFlags(t, "dimp", false)
+	cleanFlags(t, true)
+	stopRequests(t, true)
+	noCountdown(t)
+
+	err := runJobRun(jobRunCmd, []string{configPath, jobID})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "aether job stop asked to stop the job before --clean deleted the output")
+	assert.FileExists(t, stale)
+	assert.Equal(t, string(before), string(readState(t, jobsDir, jobID)))
+}
+
+func TestRunJobRun_CleanCountsDownOnATerminalBeforeItChangesAnything(t *testing.T) {
+	cases := map[string]struct{ completed, applyConfig bool }{
+		"pending step":                   {false, false},
+		"completed step":                 {true, false},
+		"completed step with new config": {true, true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			countsDownBeforeAnyChange(t, tc.completed, tc.applyConfig)
+		})
+	}
+}
+
+func countsDownBeforeAnyChange(t *testing.T, completed, applyConfig bool) {
+	dimp, _ := echoDIMP(t)
+	configPath, jobsDir, jobID := startDIMPJob(t, dimp.URL)
+	stale := writeJobFile(t, jobsDir, jobID, "dimp", "dimped_patients.ndjson.zst")
+	if completed {
+		rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {
+			setStepStatus(job, models.StepDIMP, models.StepStatusCompleted)
+		})
+	}
+	if applyConfig {
+		newDIMP, _ := echoDIMP(t)
+		editConfigFile(t, configPath, dimp.URL, newDIMP.URL)
+		applyConfigFlags(t, true)
+	}
 	before := readState(t, jobsDir, jobID)
 	runStepFlags(t, "dimp", false)
 	cleanFlags(t, true)

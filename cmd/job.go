@@ -110,21 +110,22 @@ Prerequisites:
   • The step must be enabled in project configuration
   • Prerequisite steps must be completed (e.g., import before dimp)
   • Job must exist and be in a valid state
-  • An already-completed step is not re-run unless --force is passed
-  • The dimp and validation steps skip each input file that has output. With
-    --force, a completed step stops the command if the step or a later step has
-    output, unless --clean is also passed.
-  • --clean deletes the content of the output directory of the step and of all
+  • An already-completed step is not run again unless --clean is passed
+  • The dimp and validation steps skip each input file that has output.
+    --clean deletes the content of the output directory of the step and of all
     later steps, sets these steps to pending, and then runs the step. It also
     works on a step that is not completed. It does not delete wait directories (<step>_wait). If a wait
     directory of a later wait step has content, the command stops.
   • The job keeps a copy of the configuration. If the config file differs from
-    that copy, the command stops and names the keys that differ. --force
+    that copy, the command stops and names the keys that differ. --apply-config
     applies the config file to the job and runs the step with it.
+  • --force is deprecated. It does what --apply-config does, and it allows a
+    run of a completed step if the step and all later steps have no output.
+    It never deletes output. It will be removed in a later release.
   • The job runs with the jobs_dir of the config file, because the command
     loads the job from that directory
   • pipeline.enabled_steps cannot change for an existing job, also with
-    --force
+    --apply-config
 
 Examples:
   # Run local import step manually
@@ -133,13 +134,12 @@ Examples:
   # Run DIMP pseudonymization step
   aether job run aether.yaml abc123 --step dimp
 
-  # Re-run an already-completed step, or apply a corrected config file
-  # to the job and run the step with it
-  aether job run aether.yaml abc123 --step dimp --force
+  # Apply a corrected config file to the job and run the step with it
+  aether job run aether.yaml abc123 --step dimp --apply-config
 
   # Delete the output of the dimp step and of all later steps, and process
-  # all input files again
-  aether job run aether.yaml abc123 --step dimp --force --clean
+  # all input files again, also when the dimp step is completed
+  aether job run aether.yaml abc123 --step dimp --clean
 
 Error Handling:
   • Transient errors (network, 5xx) are retried automatically
@@ -182,10 +182,15 @@ Examples:
 }
 
 var (
-	stepFlag  string
-	forceFlag bool
-	cleanFlag bool
+	stepFlag        string
+	forceFlag       bool
+	cleanFlag       bool
+	applyConfigFlag bool
 )
+
+// forceDeprecation is the warning that --force prints. runJobRun prints it
+// itself, so that --force stays in the help and the warning names both new flags.
+const forceDeprecation = "--force is deprecated and will be removed in a later release. Use --apply-config to apply the config file to the job, and --clean to delete the output and run a completed step again"
 
 func init() {
 	rootCmd.AddCommand(jobCmd)
@@ -198,8 +203,9 @@ func init() {
 	if err := jobRunCmd.MarkFlagRequired("step"); err != nil {
 		panic(fmt.Sprintf("failed to mark 'step' flag as required: %v", err))
 	}
-	jobRunCmd.Flags().BoolVar(&forceFlag, "force", false, "Re-run the step even if it has already completed, and apply the config file to the job")
-	jobRunCmd.Flags().BoolVar(&cleanFlag, "clean", false, "Delete the output of the step and of all later steps before the step runs")
+	jobRunCmd.Flags().BoolVar(&applyConfigFlag, "apply-config", false, "Apply the config file to the job")
+	jobRunCmd.Flags().BoolVar(&forceFlag, "force", false, "Deprecated: use --apply-config, and --clean to run a completed step again")
+	jobRunCmd.Flags().BoolVar(&cleanFlag, "clean", false, "Delete the output of the step and of all later steps, then run the step, also when it is completed")
 }
 
 func runJobList(cmd *cobra.Command, args []string) error {
@@ -450,7 +456,38 @@ func loadRunTarget(cfgPath, jobID string) (models.StepName, *models.ProjectConfi
 	return stepName, config, nil
 }
 
+// loadCheckedJob loads the job, finishes a pending clean, refuses a blocked
+// run, and announces a --clean. The caller holds the job lock.
+func loadCheckedJob(out io.Writer, config *models.ProjectConfig, jobID string, stepName models.StepName, requested func() bool) (*models.PipelineJob, error) {
+	job, err := loadRunnableJob(config, jobID, stepName)
+	if err != nil {
+		return nil, err
+	}
+	if err := finishPendingClean(job, config); err != nil {
+		return nil, err
+	}
+	if err := refuseBlockedRun(out, config, job, stepName); err != nil {
+		return nil, err
+	}
+	if cleanFlag {
+		if err := announceClean(job, stepName, config, requested); err != nil {
+			return nil, err
+		}
+	}
+	return job, nil
+}
+
+func warnIfForceUsed(w io.Writer) {
+	if forceFlag {
+		_, _ = fmt.Fprintf(w, "Warning: %s\n", forceDeprecation)
+	}
+}
+
+// newStopRequestCheck is a variable so that tests can replace the stop request check.
+var newStopRequestCheck = services.NewStopRequestCheck
+
 func runJobRun(cmd *cobra.Command, args []string) error {
+	warnIfForceUsed(cmd.ErrOrStderr())
 	cfgPath := args[0]
 	jobID := args[1]
 
@@ -462,7 +499,7 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 	logger := lib.NewLogger(commandLogLevel())
 	defer func() { _ = logger.Close() }()
 
-	stopRequested := services.NewStopRequestCheck(config.JobsDir, jobID)
+	stopRequested := newStopRequestCheck(config.JobsDir, jobID)
 	lock, err := acquireJobLock(config.JobsDir, jobID, logger)
 	if err != nil {
 		return fmt.Errorf("cannot execute step: %w\n\nAnother process may be working on this job. Wait for it to complete or check its status with 'pipeline status'", err)
@@ -471,14 +508,8 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 
 	// Another process can change the job until the lock is held, so the job
 	// loads and the checks run only with the lock.
-	job, err := loadRunnableJob(config, jobID, stepName)
+	job, err := loadCheckedJob(cmd.OutOrStdout(), config, jobID, stepName, stopRequested)
 	if err != nil {
-		return err
-	}
-	if err := finishPendingClean(job, config); err != nil {
-		return err
-	}
-	if err := refuseBlockedRun(cmd.OutOrStdout(), config, job, stepName); err != nil {
 		return err
 	}
 
@@ -489,9 +520,13 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 
 	defer installStopTriggers(config.JobsDir, jobID, stopRequested, logger)()
 
+	if err := refuseStopBeforeClean(stopRequested); err != nil {
+		return err
+	}
+
 	// Execute the step (with lock held). executeStepManually already contextualizes
 	// every error path, so return it as-is rather than double-wrapping.
-	if err := executeStepManually(job, stepName, config, logger, forceFlag, cleanFlag, lookup); err != nil {
+	if err := executeStepManually(job, stepName, config, logger, rerunAllowed(), cleanFlag, lookup); err != nil {
 		return err
 	}
 
@@ -500,13 +535,8 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// refuseBlockedRun stops a run of a completed step and a run with a config file
-// that differs from the job, unless --force is set. It also stops a forced re-run
-// that would skip its input files because the output exists (see
-// refuseUncleanedRerun), and a --clean run that a wait directory with content
-// blocks.
 func refuseBlockedRun(out io.Writer, config *models.ProjectConfig, job *models.PipelineJob, stepName models.StepName) error {
-	if err := refuseCompletedStep(*job, stepName, forceFlag); err != nil {
+	if err := refuseCompletedStep(*job, stepName, rerunAllowed()); err != nil {
 		return err
 	}
 	if err := refuseUncleanedRerun(config, job, stepName, cleanFlag); err != nil {
@@ -515,14 +545,14 @@ func refuseBlockedRun(out io.Writer, config *models.ProjectConfig, job *models.P
 	if err := refuseCleanThroughWaitDirs(config, job, stepName, cleanFlag); err != nil {
 		return err
 	}
-	return refuseUnforcedConfigChange(out, config, job, forceFlag)
+	return refuseUnappliedConfigChange(out, config, job, applyConfigRequested())
 }
 
-// prepareLockedRun applies the config file to the job when --force is set, and
-// runs the preflight of the step. It returns the lookup file that the preflight
-// loaded. The caller holds the job lock.
+// prepareLockedRun applies the config file to the job when --apply-config or
+// --force is set, and runs the preflight of the step. It returns the lookup file
+// that the preflight loaded. The caller holds the job lock.
 func prepareLockedRun(job *models.PipelineJob, config *models.ProjectConfig, stepName models.StepName, logger *lib.Logger) (*services.LookupFile, error) {
-	if forceFlag {
+	if applyConfigRequested() {
 		if err := applyConfigToJob(job, config); err != nil {
 			return nil, err
 		}
@@ -566,22 +596,22 @@ func forgetOverriddenStartFlags(job *models.PipelineJob) {
 	}
 }
 
-// refuseUnforcedConfigChange stops a run without --force when the config file
-// differs from the configuration of the job. With --force, it tells out which
-// keys change. The error and the message name keys only,
-// because the configuration holds credentials. It reconciles config also with
-// --force, because the start flag values must be in the config that the job
-// gets.
-func refuseUnforcedConfigChange(out io.Writer, config *models.ProjectConfig, job *models.PipelineJob, force bool) error {
+// refuseUnappliedConfigChange stops a run that does not apply the config file
+// when the file differs from the configuration of the job. When it applies the
+// file, it tells out which keys change. The error and the message name keys
+// only, because the configuration holds credentials. It reconciles config also
+// when it applies the file, because the start flag values must be in the config
+// that the job gets.
+func refuseUnappliedConfigChange(out io.Writer, config *models.ProjectConfig, job *models.PipelineJob, apply bool) error {
 	keys := reconcileConfigWithJob(out, config, job)
 	if len(keys) == 0 {
 		return nil
 	}
-	if force {
+	if apply {
 		_, _ = fmt.Fprintf(out, "Applying the config file to the job. These keys change: %s\n", strings.Join(keys, ", "))
 		return nil
 	}
-	return fmt.Errorf("the config file differs from the configuration that the job keeps in these keys: %s\n\nAdd --force to apply the config file to the job", strings.Join(keys, ", "))
+	return fmt.Errorf("the config file differs from the configuration that the job keeps in these keys: %s\n\nAdd --apply-config to apply the config file to the job", strings.Join(keys, ", "))
 }
 
 // loadRunConfig loads the configuration and checks that the step is enabled.
@@ -635,7 +665,7 @@ func checkStepCanRun(job *models.PipelineJob, stepName models.StepName) error {
 }
 
 // checkJobFitsConfig refuses a config file that asks for a change that an
-// existing job cannot take. --force does not lift this refusal.
+// existing job cannot take. --apply-config does not lift this refusal.
 func checkJobFitsConfig(config *models.ProjectConfig, job *models.PipelineJob) error {
 	if steps := jobStepNames(job); !slices.Equal(config.Pipeline.EnabledSteps, steps) {
 		return fmt.Errorf("pipeline.enabled_steps of the config file does not agree with the steps of the job: the steps of an existing job cannot change\n\nThe job has the steps %s, in this order. The config file enables %s.\nSet pipeline.enabled_steps to the steps of the job",
@@ -690,10 +720,15 @@ func isStepEnabledInConfig(config *models.ProjectConfig, stepName models.StepNam
 	return false
 }
 
-// refuseCompletedStep refuses a completed step without --force.
-func refuseCompletedStep(job models.PipelineJob, stepName models.StepName, force bool) error {
-	if s, ok := models.GetStepByName(job, stepName); ok && s.Status == models.StepStatusCompleted && !force {
-		return fmt.Errorf("step '%s' already completed; pass --force to re-run", stepName)
+// rerunAllowed tells whether the flags allow a run of a completed step.
+// --force never implies --clean.
+func rerunAllowed() bool { return cleanFlag || forceFlag }
+
+func applyConfigRequested() bool { return applyConfigFlag || forceFlag }
+
+func refuseCompletedStep(job models.PipelineJob, stepName models.StepName, rerun bool) error {
+	if s, ok := models.GetStepByName(job, stepName); ok && s.Status == models.StepStatusCompleted && !rerun {
+		return fmt.Errorf("step '%s' already completed; pass --clean to delete its output and run it again", stepName)
 	}
 	return nil
 }
@@ -701,14 +736,13 @@ func refuseCompletedStep(job models.PipelineJob, stepName models.StepName, force
 // executeStepManually runs a single pipeline step through the shared RunStep seam —
 // the same lifecycle the automatic RunLoop uses — keeping job status derived from its
 // steps (see DeriveJobStatus) and recording job-level failure on error.
-func executeStepManually(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, logger *lib.Logger, force bool, clean bool, lookup *services.LookupFile) error {
-	if err := resetCompletedStep(job, stepName, config, force); err != nil {
-		return err
-	}
+func executeStepManually(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, logger *lib.Logger, rerun bool, clean bool, lookup *services.LookupFile) error {
 	if clean {
 		if err := cleanStepOutput(job, stepName, config); err != nil {
 			return err
 		}
+	} else if err := resetCompletedStep(job, stepName, config, rerun); err != nil {
+		return err
 	}
 
 	ctx, err := newManualStepContext(job, stepName, config, logger, lookup)
@@ -728,15 +762,15 @@ func executeStepManually(job *models.PipelineJob, stepName models.StepName, conf
 }
 
 // resetCompletedStep prepares the re-run of a completed step. A completed step is
-// terminal for the transition gate, so without --force it is refused before
-// anything runs and the job state stays untouched. With --force, the step and every
+// terminal for the transition gate, so without a re-run it is refused before
+// anything runs and the job state stays untouched. With a re-run, the step and every
 // later step go back to pending, because a re-run invalidates the output that later
 // steps used. The job is saved now so that `pipeline status` shows the re-run.
-func resetCompletedStep(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, force bool) error {
+func resetCompletedStep(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, rerun bool) error {
 	if s, ok := models.GetStepByName(*job, stepName); !ok || s.Status != models.StepStatusCompleted {
 		return nil
 	}
-	if err := refuseCompletedStep(*job, stepName, force); err != nil {
+	if err := refuseCompletedStep(*job, stepName, rerun); err != nil {
 		return err
 	}
 	*job = models.ResetStepAndDownstream(*job, stepName)

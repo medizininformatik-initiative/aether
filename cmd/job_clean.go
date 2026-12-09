@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -100,17 +101,31 @@ func printDirs(heading string, dirs []string) {
 	}
 }
 
-// countDownBeforeClean waits with a visible countdown when stdout is a
-// terminal. A non-interactive run does not wait.
-func countDownBeforeClean() {
+var errStopBeforeClean = errors.New("aether job stop asked to stop the job before --clean deleted the output; the output is unchanged")
+
+func countDownBeforeClean(requested func() bool) error {
 	if !cleanIsTerminal() {
-		return
+		return nil
 	}
 	for s := cleanCountdownSeconds; s > 0; s-- {
 		fmt.Printf("\rThe deletion starts in %d s. Press Ctrl-C to stop. ", s)
 		cleanCountdownTick(time.Second)
+		if requested() {
+			fmt.Println()
+			return errStopBeforeClean
+		}
 	}
 	fmt.Println()
+	return nil
+}
+
+// refuseStopBeforeClean stops a --clean run when `aether job stop` asked for a
+// stop. It runs right before the deletion, with the stop triggers installed.
+func refuseStopBeforeClean(requested func() bool) error {
+	if cleanFlag && requested() {
+		return errStopBeforeClean
+	}
+	return nil
 }
 
 // deleteDirContents deletes the content of each directory.
@@ -148,18 +163,28 @@ func finishPendingClean(job *models.PipelineJob, config *models.ProjectConfig) e
 	return finishDeletion(job, config)
 }
 
-// cleanStepOutput deletes the content of the output directory of the step and of
-// every later step, and keeps the directories. It prints the directories that
-// have content before it deletes. The step and every later step go back to
-// pending, because their output is gone. The caller holds the job lock.
-func cleanStepOutput(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig) error {
+// announceClean prints the directories that --clean deletes, then counts down at
+// a terminal. It runs before any write, so a Ctrl-C in the countdown leaves the
+// job and the files unchanged.
+func announceClean(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, requested func() bool) error {
 	withContent, err := dirsWithContent(jobLayout(config, job).OutputDirsFrom(stepName))
 	if err != nil {
 		return err
 	}
 	if len(withContent) > 0 {
-		printDirs("Deleting the content of these directories:", withContent)
-		countDownBeforeClean()
+		printDirs("--clean deletes the content of these directories after the preflight checks:", withContent)
+		return countDownBeforeClean(requested)
+	}
+	return nil
+}
+
+// cleanStepOutput deletes the content of the output directory of the step and of
+// every later step, and keeps the directories. The step and every later step go
+// back to pending, because their output is gone. The caller holds the job lock.
+func cleanStepOutput(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig) error {
+	withContent, err := dirsWithContent(jobLayout(config, job).OutputDirsFrom(stepName))
+	if err != nil {
+		return err
 	}
 	// The reset and the directories are saved before the deletion, so a deletion
 	// that stops halfway leaves no completed step without output, and the next

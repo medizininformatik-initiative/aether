@@ -109,7 +109,7 @@ Aether completions provide suggestions for:
   - `pipeline start`, `pipeline status`, `pipeline continue`
   - `job list`, `job run`
   - `completion bash`, `completion zsh`, `completion fish`, `completion powershell`
-- **Flags**: `--verbose`, `--help`, `--version`, `--no-progress`, `--dir`, `--allow-http-crtdl`, `--step`, `--force`, `--clean`
+- **Flags**: `--verbose`, `--help`, `--version`, `--no-progress`, `--dir`, `--allow-http-crtdl`, `--step`, `--apply-config`, `--clean`
 - **File paths**: Autocomplete paths for `pipeline start` input
 
 ## Examples

@@ -231,19 +231,25 @@ aether job run <config> <job-id> --step <step-name>
 
 **Options:**
 - `--step` - Step to execute (required)
-- `--force` - Re-run the step even if it has already completed. Also apply the
-  config file to the job (see "Configuration of the job" below)
-- `--clean` - Delete the output of the step and of all later steps before the
-  step runs (see "Output of a re-run" below)
+- `--apply-config` - Apply the config file to the job (see "Configuration of
+  the job" below)
+- `--clean` - Delete the output of the step and of all later steps, then run
+  the step, also when the step is completed (see "Output of a re-run" below)
+- `--force` - Deprecated alias. It allows a run of a completed step, like
+  `--clean` but without a deletion, and it applies the config file to the job,
+  like `--apply-config`. The command prints a warning. A later release removes
+  `--force`.
 
 **Valid steps:** `torch`, `local_import`, `http_import`, `dimp`, `validation`, `flattening`, `send`
 
-**Re-running completed steps:** An already-completed step is not re-run unless
-`--force` is passed. Without `--force`, the command fails fast with `step
-'<step>' already completed; pass --force to re-run` and a non-zero exit. This is
-a pre-execution guard — nothing runs, so job state is left untouched.
+**Re-running completed steps:** An already-completed step is not run again
+unless `--clean` is passed. Without `--clean`, the command fails fast with
+`step '<step>' already completed; pass --clean to delete its output and run it
+again` and a non-zero exit. This is a pre-execution guard — nothing runs, so
+job state is left untouched. `--apply-config` does not allow the run of a
+completed step. The command stops before it applies the config file.
 
-With `--force`, the step is reset to pending and re-run. **Every step ordered
+With `--clean`, the step is reset to pending and re-run. **Every step ordered
 after it is also reset to pending**, because re-running a step invalidates the
 output the later steps consumed (outputs are not diffed, so this is
 conservative). The command itself re-runs only the target step; the invalidated
@@ -254,11 +260,12 @@ run --step` or by resuming the pipeline.
 that already has an output file. This lets an interrupted run continue. Thus a
 re-run that keeps the old output does not process the files again.
 
-- `--force` without `--clean` stops with an error when the step is completed
-  and the output directory of the step or of a later step is not empty. These
-  are the directories that `--clean` deletes. The error names each such
-  directory and `--clean`. This applies to all steps. Nothing changes: the command stops
-  before the preflight checks and before it applies the config file.
+- The deprecated `--force` without `--clean` stops with an error when the step
+  is completed and the output directory of the step or of a later step is not
+  empty. These are the directories that `--clean` deletes. The error names
+  each such directory and `--clean`. This applies to all steps. Nothing
+  changes: the command stops before the preflight checks and before it applies
+  the config file. `--force` never deletes output.
 - `--clean` deletes the content of the output directory of the step and of
   every later step, then runs the step. Before the deletion, the command shows
   the directories. It also sets the step and every later step to pending. The
@@ -266,8 +273,10 @@ re-run that keeps the old output does not process the files again.
   `--clean` deletes the content of the link target.
 - When stdout is a terminal, `--clean` waits 5 seconds with a countdown after
   it shows the directories. Press Ctrl-C in this time to stop the command
-  before it changes the job state or the files. A run without a terminal does
-  not wait.
+  before it changes the job state or the files. An `aether job stop` in this
+  time also stops the command before it changes anything. A run without a
+  terminal does not wait. It also stops, and deletes nothing, when
+  `aether job stop` asks for a stop before the deletion.
 - `--clean` records the directories in `state.json` before it deletes. If the
   deletion stops before it is complete, the next `job run` or
   `pipeline continue` first deletes the content of these directories, then
@@ -276,8 +285,8 @@ re-run that keeps the old output does not process the files again.
   `upload_manifest.json` in the job directory. Thus the `send` step does not
   send a file again if the target already accepted a file with the same name
   and the same content.
-- `--clean` does not imply `--force`. To run a completed step again with new
-  output, use `--force --clean`.
+- `--clean` runs a completed step again with new output. It does not apply the
+  config file. To do both, use `--apply-config --clean`.
 - `--clean` also works on a step that is not completed. For example, it
   deletes the partial output of a failed step.
 - `--clean` does not delete a wait directory (`<step>_wait`) of a wait step
@@ -291,13 +300,13 @@ state file `state.json`. The step and the preflight checks read this copy, not
 the config file. Thus a change in the config file has no effect on a job that
 already exists, unless you apply it.
 
-- Without `--force`, the command compares the config file with the copy. If they
+- Without `--apply-config`, the command compares the config file with the copy. If they
   differ, the command stops before the preflight checks and before the step. It names the keys that differ, for example
   `services.dimp.url`. It never prints values, because the configuration holds
   credentials.
-- With `--force`, the command replaces the copy with the config file. It does
-  this for every step status, before the preflight checks. It names the keys
-  that change, but not their values. The step then runs with the new values,
+- With `--apply-config`, the command replaces the copy with the config file.
+  It does this before the preflight checks. On a completed step, it does this
+  only with `--clean`. It names the keys that change, but not their values. The step then runs with the new values,
   and `state.json` keeps them.
 - The command loads the job and compares it only while it holds the job lock.
   Thus it does not use a job state that another process changed.
@@ -311,17 +320,17 @@ already exists, unless you apply it.
   of the config file. It does not compare it with the `jobs_dir` in the copy,
   and `state.json` keeps it after the run.
 - `pipeline.enabled_steps` cannot change for an existing job. The command
-  refuses a config file that changes it, also with `--force`. The error does
-  not suggest `--force`. The `enabled_steps` of the file must name the same
+  refuses a config file that changes it, also with `--apply-config`. The error does
+  not suggest `--apply-config`. The `enabled_steps` of the file must name the same
   steps as the job, in the same order. The error names the steps of the job
   and the steps of the file.
 - The start flags `--dir` and `--anonymization-config` write into the copy,
   and the job records their values in `state.json`. If the config file sets no
   value for `services.local_import.dir` or `services.dimp.anonymization_config`,
-  the value of the flag stays. This is no difference, also with `--force`. A
+  the value of the flag stays. This is no difference, also with `--apply-config`. A
   value that came from the config file does not stay: if you remove it from the
-  file, the key is a difference, and `--force` empties it. If the config file
-  sets a different value, that value is a difference. `--force` applies it and
+  file, the key is a difference, and `--apply-config` empties it. If the config file
+  sets a different value, that value is a difference. `--apply-config` applies it and
   forgets the value of the flag.
 - A job from an older version of aether has no record of its start flags. The
   command keeps the stored value of these two keys when the config file sets
@@ -330,7 +339,7 @@ already exists, unless you apply it.
 `aether pipeline continue` does not apply the config file. It uses the copy.
 
 **Job status after a manual run:** The job-level status is always derived from
-its steps. While a `--force` re-run runs, the job reads `in_progress` (visible in
+its steps. While a re-run runs, the job reads `in_progress` (visible in
 `aether pipeline status`). After it finishes, the status is re-derived: the job
 returns to `completed` only if every step is completed — so re-running the last
 step completes the job, while re-running an earlier step leaves it `in_progress`
@@ -348,12 +357,12 @@ aether job run aether.yaml abc-123-def --step dimp
 # Run import step manually
 aether job run aether.yaml abc-123-def --step local_import
 
-# Re-run an already-completed step, or apply a corrected config file
-# to the job and run the step with it
-aether job run aether.yaml abc-123-def --step dimp --force
+# Apply a corrected config file to the job and run the step with it
+aether job run aether.yaml abc-123-def --step dimp --apply-config
 
-# Delete the output of dimp and of all later steps, then re-run dimp
-aether job run aether.yaml abc-123-def --step dimp --force --clean
+# Delete the output of dimp and of all later steps, then run dimp again,
+# also when dimp is completed
+aether job run aether.yaml abc-123-def --step dimp --clean
 ```
 
 ### `aether job stop`

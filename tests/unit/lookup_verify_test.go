@@ -188,3 +188,15 @@ func TestLoadLookupFileRejectsDuplicateURLInObjectForm(t *testing.T) {
 	assert.Contains(t, err.Error(), "duplicate profile URL")
 	assert.Equal(t, "v1", report.Version)
 }
+
+func TestLoadLookupFileReportsDuplicateKeyClearly(t *testing.T) {
+	path := writeLookupFile(t, `{"version":"v9","profiles":[{"url":5,"url":"u","resourceType":"Patient","elements":{}}]}`)
+
+	_, err := loadLookupTables(path)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "[duplicate-key]")
+	assert.Contains(t, err.Error(), "profile 'u'")
+	assert.Contains(t, err.Error(), `"url"`)
+	assert.NotContains(t, err.Error(), "cannot unmarshal")
+}

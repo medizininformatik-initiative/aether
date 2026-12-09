@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	flattenlookup "github.com/medizininformatik-initiative/aether/internal/lib/flattenlookup"
@@ -592,18 +593,31 @@ func TestValidateReturnsNoTablesForMalformedJSON(t *testing.T) {
 	}
 }
 
-// TestDecodeFailureAfterSchemaPassKeepsVersion uses a duplicate key: the
+// TestDuplicateKeyWithWrongFirstTypeIsReported uses a duplicate key: the
 // schema sees the last value, the decoder fails on the first value.
-func TestDecodeFailureAfterSchemaPassKeepsVersion(t *testing.T) {
+func TestDuplicateKeyWithWrongFirstTypeIsReported(t *testing.T) {
 	data := []byte(`{"version":"v9","profiles":[{"url":5,"url":"u","resourceType":"Patient","elements":{}}]}`)
 
 	result := flattenlookup.Validate(data)
 
-	if result.Valid() {
-		t.Fatal("expected an error finding")
+	if len(result.Findings) != 1 {
+		t.Fatalf("expected one finding, got: %v", result.Findings)
+	}
+	f := result.Findings[0]
+	if f.Code != "duplicate-key" || f.Severity != flattenlookup.SeverityError {
+		t.Fatalf("expected duplicate-key error, got: %+v", f)
+	}
+	if f.Table != "u" || f.Element != "" {
+		t.Errorf("expected table u and no element, got: %+v", f)
+	}
+	if !strings.Contains(f.Message, `"url"`) {
+		t.Errorf("expected message to name the key, got: %q", f.Message)
 	}
 	if result.Version != "v9" {
 		t.Errorf("Version = %q, want %q", result.Version, "v9")
+	}
+	if result.Tables != nil {
+		t.Errorf("expected no tables, got: %v", result.Tables)
 	}
 }
 
@@ -614,11 +628,155 @@ func TestValidateDoesNotPanicOnDuplicateEnvelopeKey(t *testing.T) {
 
 	result := flattenlookup.Validate(data)
 
-	if result.Valid() {
-		t.Fatal("expected an error finding")
+	if len(result.Findings) != 1 {
+		t.Fatalf("expected one finding, got: %v", result.Findings)
 	}
-	if got := result.Findings[0].Code; got != "schema-violation" {
-		t.Errorf("Code = %q, want %q", got, "schema-violation")
+	f := result.Findings[0]
+	if f.Code != "duplicate-key" || f.Severity != flattenlookup.SeverityError || f.Table != "" {
+		t.Errorf("expected duplicate-key error without table, got: %+v", f)
+	}
+	if !strings.Contains(f.Message, `"version"`) {
+		t.Errorf("expected message to name the key, got: %q", f.Message)
+	}
+	if result.Version != "v9" {
+		t.Errorf("Version = %q, want %q", result.Version, "v9")
+	}
+	if result.Tables != nil {
+		t.Errorf("expected no tables, got: %v", result.Tables)
+	}
+}
+
+func singleFinding(t *testing.T, data string) flattenlookup.Finding {
+	t.Helper()
+	result := flattenlookup.Validate([]byte(data))
+	if len(result.Findings) != 1 {
+		t.Fatalf("expected one finding, got: %v", result.Findings)
+	}
+	if result.Tables != nil {
+		t.Errorf("expected no tables, got: %v", result.Tables)
+	}
+	return result.Findings[0]
+}
+
+func TestDuplicateKeyIsAttributedToItsTable(t *testing.T) {
+	f := singleFinding(t, `[
+	  {"url": "first", "resourceType": "Patient", "elements": {}},
+	  {"url": "second", "resourceType": 5, "resourceType": "Patient", "elements": {}}
+	]`)
+
+	if f.Code != "duplicate-key" || f.Table != "second" || f.Element != "" {
+		t.Fatalf("expected duplicate-key for table second, got: %+v", f)
+	}
+	if !strings.Contains(f.Message, `"resourceType"`) {
+		t.Errorf("expected message to name the key, got: %q", f.Message)
+	}
+}
+
+func TestDuplicateElementsKeyIsReported(t *testing.T) {
+	f := singleFinding(t, `[{"url": "u", "resourceType": "Patient", "elements": 5, "elements": {}}]`)
+
+	if f.Code != "duplicate-key" || f.Table != "u" || f.Element != "" {
+		t.Fatalf("expected duplicate-key for table u, got: %+v", f)
+	}
+	if !strings.Contains(f.Message, `"elements"`) {
+		t.Errorf("expected message to name the key, got: %q", f.Message)
+	}
+}
+
+func TestDuplicateElementIDIsReported(t *testing.T) {
+	f := singleFinding(t, `[{"url": "u", "resourceType": "Patient", "elements": {
+	  "Patient.name": 5,
+	  "Patient.name": {"viewDefinition": {"select": []}}
+	}}]`)
+
+	if f.Code != "duplicate-key" || f.Table != "u" || f.Element != "Patient.name" {
+		t.Fatalf("expected duplicate-key for element Patient.name, got: %+v", f)
+	}
+	if !strings.Contains(f.Message, "element ID") {
+		t.Errorf("expected message about the element ID, got: %q", f.Message)
+	}
+}
+
+func TestDuplicateElementIDWithWrongInnerTypeNamesTheElementID(t *testing.T) {
+	f := singleFinding(t, `[{"url": "u", "resourceType": "Patient", "elements": {
+	  "Patient.name": {"children": 5, "viewDefinition": {"select": []}},
+	  "Patient.name": {"viewDefinition": {"select": []}}
+	}}]`)
+
+	if f.Code != "duplicate-key" || f.Table != "u" || f.Element != "Patient.name" {
+		t.Fatalf("expected duplicate-key for element Patient.name, got: %+v", f)
+	}
+	if !strings.Contains(f.Message, "element ID") {
+		t.Errorf("expected message about the element ID, got: %q", f.Message)
+	}
+}
+
+func TestDuplicateElementsKeyWithObjectFirstValueNamesElements(t *testing.T) {
+	f := singleFinding(t, `[{"url": "u", "resourceType": "Patient",
+	  "elements": {"Patient.name": {"children": 5, "viewDefinition": {"select": []}}},
+	  "elements": {}
+	}]`)
+
+	if f.Code != "duplicate-key" || f.Table != "u" || f.Element != "" {
+		t.Fatalf("expected duplicate-key for table u, got: %+v", f)
+	}
+	if !strings.Contains(f.Message, `"elements"`) {
+		t.Errorf("expected message to name the key, got: %q", f.Message)
+	}
+}
+
+func TestDuplicateKeyInDottedElementIDNamesTheElement(t *testing.T) {
+	f := singleFinding(t, `[{"url": "u", "resourceType": "Patient", "elements": {
+	  "Patient.name": {"children": ["Patient.name.family"], "viewDefinition": {"select": []}},
+	  "Patient.name.family": {
+	    "children": 5,
+	    "children": [],
+	    "viewDefinition": {"select": []}
+	  }
+	}}]`)
+
+	if f.Code != "duplicate-key" || f.Table != "u" || f.Element != "Patient.name.family" {
+		t.Fatalf("expected duplicate-key for element Patient.name.family, got: %+v", f)
+	}
+	if !strings.Contains(f.Message, `"children"`) {
+		t.Errorf("expected message to name the key, got: %q", f.Message)
+	}
+}
+
+func TestEachDuplicateKeyOfATableIsReportedOneTime(t *testing.T) {
+	result := flattenlookup.Validate([]byte(`[{"url": "u", "resourceType": "Patient",
+	  "url": 5, "url": "u", "url": "u",
+	  "resourceType": "Patient",
+	  "elements": {}
+	}]`))
+
+	var keys []string
+	for _, f := range result.Findings {
+		if f.Code != "duplicate-key" || f.Table != "u" {
+			t.Fatalf("expected duplicate-key findings for table u, got: %+v", f)
+		}
+		keys = append(keys, f.Message)
+	}
+	if len(keys) != 2 || !strings.Contains(keys[0], `"url"`) || !strings.Contains(keys[1], `"resourceType"`) {
+		t.Errorf("expected one finding for url and one for resourceType, got: %v", keys)
+	}
+}
+
+func TestDuplicateKeysOfEveryFailedTableAreReported(t *testing.T) {
+	result := flattenlookup.Validate([]byte(`[
+	  {"url": "first", "url": 5, "url": "first", "resourceType": "Patient", "elements": {}},
+	  {"url": "second", "resourceType": 5, "resourceType": "Patient", "elements": {}}
+	]`))
+
+	var tables []string
+	for _, f := range result.Findings {
+		if f.Code != "duplicate-key" {
+			t.Fatalf("expected only duplicate-key findings, got: %+v", f)
+		}
+		tables = append(tables, f.Table)
+	}
+	if !reflect.DeepEqual(tables, []string{"first", "second"}) {
+		t.Errorf("expected findings for tables first and second, got: %v", tables)
 	}
 	if result.Tables != nil {
 		t.Errorf("expected no tables, got: %v", result.Tables)

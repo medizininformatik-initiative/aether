@@ -136,13 +136,7 @@ func FuzzSplitReassembleBundle(f *testing.F) {
 				if marshalErr != nil {
 					t.Fatalf("a chunk produced by SplitBundle does not marshal: %v", marshalErr)
 				}
-				// The known defect drifts by at most one uncounted separator per
-				// entry. A larger drift is a different problem, so keep it fatal.
 				if overflow := len(encoded) - threshold; overflow > 0 {
-					if overflow <= len(chunk.Entries) {
-						t.Skipf("known defect (issue #649): chunk %d is %d bytes, %d above the threshold of %d, which matches the uncounted entry separators",
-							chunk.Index, len(encoded), overflow, threshold)
-					}
 					t.Fatalf("chunk %d of %d is %d bytes, %d above the threshold of %d bytes",
 						chunk.Index, result.TotalChunks, len(encoded), overflow, threshold)
 				}

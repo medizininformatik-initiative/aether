@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mattn/go-runewidth"
@@ -51,12 +52,14 @@ func TestFormatStatusField_DiedTextFitsColumn(t *testing.T) {
 	assert.Equal(t, statusFieldWidth, runewidth.StringWidth(field))
 }
 
-// TestExecuteStepManually_ForceRerunsCompletedDIMPStep proves that
-// `aether job run --step dimp --force` on an already-completed step re-runs the
-// step (resetting it to pending first) rather than hard-failing on an illegal
-// completed->in_progress transition.
-func TestExecuteStepManually_ForceRerunsCompletedDIMPStep(t *testing.T) {
+// TestExecuteStepManually_ForceCleanReprocessesCompletedDIMPStep proves that
+// `aether job run --step dimp --force --clean` on an already-completed step
+// deletes the output of the step and of the later steps, runs the step again
+// from the input, and resets the later steps to pending.
+func TestExecuteStepManually_ForceCleanReprocessesCompletedDIMPStep(t *testing.T) {
+	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
 		var resource map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&resource)
 		w.Header().Set("Content-Type", "application/json")
@@ -72,8 +75,14 @@ func TestExecuteStepManually_ForceRerunsCompletedDIMPStep(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, json.NewEncoder(f).Encode(map[string]any{"resourceType": "Patient", "id": "p1"}))
 	require.NoError(t, f.Close())
+	dimpOutput := filepath.Join(jobsDir, jobID, "dimp", "dimped_patients.ndjson")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dimpOutput), 0o755))
+	require.NoError(t, os.WriteFile(dimpOutput, []byte(`{"resourceType":"Patient","id":"stale"}`+"\n"), 0o644))
+	staleReport := filepath.Join(jobsDir, jobID, "validation", "report_patients.ndjson")
+	require.NoError(t, os.MkdirAll(filepath.Dir(staleReport), 0o755))
+	require.NoError(t, os.WriteFile(staleReport, []byte("stale report"), 0o644))
 
-	steps := []models.StepName{models.StepLocalImport, models.StepDIMP}
+	steps := []models.StepName{models.StepLocalImport, models.StepDIMP, models.StepValidation}
 	config := &models.ProjectConfig{
 		JobsDir:  jobsDir,
 		Pipeline: models.PipelineConfig{EnabledSteps: steps},
@@ -82,24 +91,33 @@ func TestExecuteStepManually_ForceRerunsCompletedDIMPStep(t *testing.T) {
 	}
 	job := &models.PipelineJob{
 		JobID:       jobID,
-		Status:      models.JobStatusInProgress,
+		Status:      models.JobStatusCompleted,
 		InputSource: importDir,
 		InputType:   models.InputTypeLocal,
-		CurrentStep: string(models.StepDIMP),
 		Steps:       models.InitializeSteps(steps),
 		Config:      *config,
 	}
-	// The DIMP step already ran to completion in a prior invocation.
-	d, _ := models.GetStepByName(*job, models.StepDIMP)
-	completed := models.ReplaceStep(*job, models.CompleteStep(d, 1, 0))
-	job = &completed
+	// Every step already ran to completion in a prior invocation.
+	for _, name := range steps {
+		st, _ := models.GetStepByName(*job, name)
+		done := models.ReplaceStep(*job, models.CompleteStep(st, 1, 0))
+		job = &done
+	}
 
-	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), true, nil)
+	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), true, true, nil)
 
 	require.NoError(t, err)
-	s, ok := models.GetStepByName(*job, models.StepDIMP)
-	require.True(t, ok)
-	assert.Equal(t, models.StepStatusCompleted, s.Status)
+	assert.Positive(t, requests.Load(), "the step sends the input to the DIMP service again")
+	output, readErr := os.ReadFile(dimpOutput)
+	require.NoError(t, readErr)
+	assert.Contains(t, string(output), "p1")
+	assert.NotContains(t, string(output), "stale")
+	assert.NoFileExists(t, staleReport)
+	assert.DirExists(t, filepath.Dir(staleReport), "the clean keeps the output directory")
+	dimp, _ := models.GetStepByName(*job, models.StepDIMP)
+	assert.Equal(t, models.StepStatusCompleted, dimp.Status)
+	validation, _ := models.GetStepByName(*job, models.StepValidation)
+	assert.Equal(t, models.StepStatusPending, validation.Status)
 }
 
 // TestExecuteStepManually_ForceRerunOfCompletedJobReflectsInProgressThenCompleted
@@ -156,7 +174,7 @@ func TestExecuteStepManually_ForceRerunOfCompletedJobReflectsInProgressThenCompl
 		job = &done
 	}
 
-	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), true, nil)
+	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), true, false, nil)
 	require.NoError(t, err)
 
 	mu.Lock()
@@ -215,7 +233,7 @@ func TestExecuteStepManually_ForceRerunOfMidStepInvalidatesDownstream(t *testing
 		job = &done
 	}
 
-	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), true, nil)
+	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), true, false, nil)
 	require.NoError(t, err)
 
 	dimp, _ := models.GetStepByName(*job, models.StepDIMP)
@@ -264,7 +282,7 @@ func TestExecuteStepManually_BlocksCompletedStepWithoutForce(t *testing.T) {
 	completed := models.ReplaceStep(*job, models.CompleteStep(d, 1, 0))
 	job = &completed
 
-	err := executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), false, nil)
+	err := executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), false, false, nil)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already completed")
@@ -327,7 +345,7 @@ func TestExecuteStepManually_RunsValidationStep(t *testing.T) {
 		Config:      *config,
 	}
 
-	err = executeStepManually(job, models.StepValidation, config, lib.NewLogger(lib.LogLevelError), false, nil)
+	err = executeStepManually(job, models.StepValidation, config, lib.NewLogger(lib.LogLevelError), false, false, nil)
 
 	require.NoError(t, err)
 	s, ok := models.GetStepByName(*job, models.StepValidation)
@@ -378,7 +396,7 @@ func TestExecuteStepManually_CompletingLastStepFlipsJobToCompleted(t *testing.T)
 	withImport := models.ReplaceStep(*job, models.CompleteStep(imp, 1, 0))
 	job = &withImport
 
-	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), false, nil)
+	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), false, false, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, models.JobStatusCompleted, job.Status, "finishing the last step must complete the job")
@@ -418,7 +436,7 @@ func TestExecuteStepManually_FailedStepFailsJob(t *testing.T) {
 	withImport := models.ReplaceStep(*job, models.CompleteStep(imp, 1, 0))
 	job = &withImport
 
-	err := executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), false, nil)
+	err := executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), false, false, nil)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "dimp step failed")

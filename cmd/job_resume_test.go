@@ -254,6 +254,7 @@ func TestRunJobRun_RefusesCompletedStepWithoutForce(t *testing.T) {
 func TestRunJobRun_RerunsCompletedStepWithForce(t *testing.T) {
 	configPath, jobsDir, jobID := startJobFor(t, localImportOnlyConfig)
 	runStepFlags(t, "local_import", true)
+	cleanFlags(t, true)
 
 	require.NoError(t, runJobRun(jobRunCmd, []string{configPath, jobID}))
 
@@ -373,6 +374,7 @@ func TestRunJobRun_RunsStepThatNeedsNoLookupFile(t *testing.T) {
 	configPath, jobsDir, jobID, lookupPath := startFlatteningJob(t)
 	require.NoError(t, os.Remove(lookupPath))
 	runStepFlags(t, "local_import", true)
+	cleanFlags(t, true)
 
 	require.NoError(t, runJobRun(jobRunCmd, []string{configPath, jobID}))
 

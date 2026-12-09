@@ -1,7 +1,10 @@
 package lib
 
 import (
+	"errors"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -29,6 +32,46 @@ func DirExists(path string) bool {
 		return false
 	}
 	return info.IsDir()
+}
+
+// DirHasEntries reports whether the directory holds at least one entry. A
+// directory that does not exist has none.
+func DirHasEntries(path string) (bool, error) {
+	dir, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = dir.Close() }()
+	// Reading one name is sufficient, and it does not list a large directory.
+	_, err = dir.Readdirnames(1)
+	if errors.Is(err, io.EOF) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// RemoveDirContents removes every entry in the directory and keeps the
+// directory. A directory that does not exist is not an error.
+func RemoveDirContents(path string) error {
+	entries, err := os.ReadDir(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(path, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // GetFileSize returns the size of a file in bytes

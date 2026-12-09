@@ -257,6 +257,7 @@ func TestRunJobRun_ForceReplacesTheConfigOfTheJobForEveryStepStatus(t *testing.T
 			})
 			editConfigFile(t, configPath, "max_attempts: 3\n  initial_backoff_ms", "max_attempts: 8\n  initial_backoff_ms")
 			runStepFlags(t, "local_import", true)
+			cleanFlags(t, status == models.StepStatusCompleted)
 
 			require.NoError(t, runJobRun(jobRunCmd, []string{configPath, jobID}))
 

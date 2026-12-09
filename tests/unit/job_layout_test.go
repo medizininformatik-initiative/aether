@@ -107,3 +107,97 @@ func TestJobLayout_InputDir_Wait(t *testing.T) {
 		})
 	}
 }
+
+// TestJobLayout_OutputDirsFrom verifies the output directories of a step and of
+// every later step, with each directory once and never the job root.
+func TestJobLayout_OutputDirsFrom(t *testing.T) {
+	steps := []models.StepName{
+		models.StepLocalImport, models.StepDIMP, models.StepValidation,
+		models.StepWait, models.StepFlattening, models.StepSend,
+	}
+	cases := []struct {
+		name string
+		from models.StepName
+		want []string
+	}{
+		{"from dimp", models.StepDIMP, []string{
+			"/tmp/jobs/job-1/dimp", "/tmp/jobs/job-1/validation", "/tmp/jobs/job-1/csv", "/tmp/jobs/job-1/send",
+		}},
+		{"from the first step", models.StepLocalImport, []string{
+			"/tmp/jobs/job-1/import", "/tmp/jobs/job-1/dimp", "/tmp/jobs/job-1/validation", "/tmp/jobs/job-1/csv", "/tmp/jobs/job-1/send",
+		}},
+		{"from the last step", models.StepSend, []string{"/tmp/jobs/job-1/send"}},
+		{"from a wait step", models.StepWait, []string{"/tmp/jobs/job-1/csv", "/tmp/jobs/job-1/send"}},
+		{"unknown step", models.StepName("bogus"), nil},
+		{"step that is not enabled", models.StepHttpImport, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			layout := services.NewJobLayout("/tmp/jobs", "job-1", steps)
+			assert.Equal(t, c.want, layout.OutputDirsFrom(c.from))
+		})
+	}
+}
+
+func TestJobLayout_OutputDirsFrom_ListsEachDirectoryOnce(t *testing.T) {
+	layout := services.NewJobLayout("/tmp/jobs", "job-1", []models.StepName{
+		models.StepLocalImport, models.StepHttpImport, models.StepDIMP,
+	})
+
+	assert.Equal(t, []string{"/tmp/jobs/job-1/import", "/tmp/jobs/job-1/dimp"}, layout.OutputDirsFrom(models.StepLocalImport))
+}
+
+func TestJobLayout_OutputDirsFrom_NeverReturnsTheJobRoot(t *testing.T) {
+	layout := services.NewJobLayout("/tmp/jobs", "job-1", []models.StepName{models.StepLocalImport, models.StepWait})
+
+	assert.NotContains(t, layout.OutputDirsFrom(models.StepLocalImport), layout.JobDir())
+	assert.Empty(t, layout.OutputDirsFrom(models.StepWait))
+}
+
+// TestJobLayout_WaitDirsAfter verifies the wait directories of the wait steps
+// after a step.
+func TestJobLayout_WaitDirsAfter(t *testing.T) {
+	cases := []struct {
+		name  string
+		steps []models.StepName
+		from  models.StepName
+		want  []string
+	}{
+		{
+			"later wait step",
+			[]models.StepName{models.StepLocalImport, models.StepWait, models.StepDIMP, models.StepWait, models.StepFlattening},
+			models.StepDIMP,
+			[]string{"/tmp/jobs/job-1/dimp_wait"},
+		},
+		{
+			"every later wait step",
+			[]models.StepName{models.StepLocalImport, models.StepWait, models.StepDIMP, models.StepWait, models.StepFlattening},
+			models.StepLocalImport,
+			[]string{"/tmp/jobs/job-1/import_wait", "/tmp/jobs/job-1/dimp_wait"},
+		},
+		{
+			"no later wait step",
+			[]models.StepName{models.StepLocalImport, models.StepWait, models.StepDIMP},
+			models.StepDIMP,
+			nil,
+		},
+		{
+			"wait step that follows a validation step",
+			[]models.StepName{models.StepLocalImport, models.StepDIMP, models.StepValidation, models.StepWait, models.StepFlattening},
+			models.StepDIMP,
+			[]string{"/tmp/jobs/job-1/validation_wait"},
+		},
+		{
+			"unknown step",
+			[]models.StepName{models.StepLocalImport, models.StepWait, models.StepDIMP},
+			models.StepName("bogus"),
+			nil,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			layout := services.NewJobLayout("/tmp/jobs", "job-1", c.steps)
+			assert.Equal(t, c.want, layout.WaitDirsAfter(c.from))
+		})
+	}
+}

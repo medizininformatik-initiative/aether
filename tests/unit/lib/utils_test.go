@@ -165,3 +165,87 @@ func TestSanitizeFilename(t *testing.T) {
 		})
 	}
 }
+
+func TestDirHasEntries(t *testing.T) {
+	dir := t.TempDir()
+	withFile := filepath.Join(dir, "with-file")
+	require.NoError(t, os.MkdirAll(withFile, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(withFile, "a.txt"), []byte("data"), 0644))
+	withSubdir := filepath.Join(dir, "with-subdir")
+	require.NoError(t, os.MkdirAll(filepath.Join(withSubdir, "nested"), 0755))
+	empty := filepath.Join(dir, "empty")
+	require.NoError(t, os.MkdirAll(empty, 0755))
+
+	tests := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{"directory with a file", withFile, true},
+		{"directory with a subdirectory", withSubdir, true},
+		{"empty directory", empty, false},
+		{"missing directory", filepath.Join(dir, "absent"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := lib.DirHasEntries(tt.path)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestDirHasEntries_ReportsAPathThatIsNotADirectory(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file.txt")
+	require.NoError(t, os.WriteFile(file, []byte("data"), 0644))
+
+	_, err := lib.DirHasEntries(file)
+
+	assert.Error(t, err)
+}
+
+func TestRemoveDirContents_RemovesEntriesAndKeepsTheDirectory(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("data"), 0644))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "nested", "deep"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "nested", "deep", "b.txt"), []byte("data"), 0644))
+
+	require.NoError(t, lib.RemoveDirContents(dir))
+
+	assert.True(t, lib.DirExists(dir))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
+func TestRemoveDirContents_AcceptsAMissingDirectoryAndDoesNotCreateIt(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "absent")
+
+	require.NoError(t, lib.RemoveDirContents(dir))
+
+	assert.False(t, lib.DirExists(dir))
+}
+
+func TestDirHasEntries_ReportsAPathBelowARegularFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file.txt")
+	require.NoError(t, os.WriteFile(file, []byte("data"), 0644))
+
+	hasEntries, err := lib.DirHasEntries(filepath.Join(file, "child"))
+
+	require.Error(t, err, "a path that cannot be opened is not an empty directory")
+	assert.False(t, os.IsNotExist(err))
+	assert.False(t, hasEntries)
+}
+
+func TestRemoveDirContents_ReportsAPathThatIsNotADirectoryAndKeepsTheFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file.txt")
+	require.NoError(t, os.WriteFile(file, []byte("data"), 0644))
+
+	err := lib.RemoveDirContents(file)
+
+	require.Error(t, err, "a path that cannot be read as a directory is not a missing directory")
+	content, readErr := os.ReadFile(file)
+	require.NoError(t, readErr)
+	assert.Equal(t, "data", string(content))
+}

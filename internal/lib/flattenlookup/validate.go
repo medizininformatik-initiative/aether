@@ -7,8 +7,8 @@ package flattenlookup
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
-	"fmt"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -30,12 +30,32 @@ type Finding struct {
 	Message  string
 }
 
+// Table is one decoded lookup table. The package checks only the element
+// tree, so the view definition of an element stays raw JSON for the caller.
+type Table struct {
+	URL          string             `json:"url"`
+	ResourceType string             `json:"resourceType"`
+	Elements     map[string]Element `json:"elements"`
+}
+
+// Element is one element of a lookup table.
+type Element struct {
+	// Parent is the deprecated stored parent link. The schema rejects an empty
+	// string, so a non-empty value means the field is present.
+	Parent         string          `json:"parent"`
+	Children       []string        `json:"children"`
+	ViewDefinition json.RawMessage `json:"viewDefinition"`
+}
+
 // Result holds all findings for one validated file.
 type Result struct {
 	Findings []Finding
 	// Version is the version of an object-form file. It is empty for the
 	// array form.
 	Version string
+	// Tables are the decoded lookup tables. The parent values are the ones the
+	// file stores. It is nil when the result is not valid.
+	Tables []Table
 }
 
 // Valid reports whether the file has no error-severity findings.
@@ -61,6 +81,15 @@ type options struct {
 // defects: today the deprecated-parent warning.
 func Verbose() Option {
 	return func(o *options) { o.verbose = true }
+}
+
+// decodeFailure reports an error that the decoder found after the schema pass.
+func decodeFailure(err error, version string) *Result {
+	return &Result{Findings: []Finding{{
+		Severity: SeverityError,
+		Code:     "schema-violation",
+		Message:  err.Error(),
+	}}, Version: version}
 }
 
 // Validate checks a flatten-lookup.json document and returns all findings.
@@ -91,11 +120,20 @@ func Validate(data []byte, opts ...Option) *Result {
 			Message:  err.Error(),
 		}}}
 	}
+	// The schema sees the last value of a duplicate key, but the decoder
+	// fails on the first value that has a wrong type. Each decode failure
+	// after the schema pass is therefore a schema violation.
 	profiles, version, err := Unwrap(data)
 	if err != nil {
-		// The schema pass accepts only an array or a version-profiles object,
-		// so this cannot happen for input that got this far.
-		panic(fmt.Sprintf("unwrap after schema pass: %v", err))
+		return decodeFailure(err, version)
 	}
-	return &Result{Findings: crossRefFindings(profiles, cfg), Version: version}
+	var tables []Table
+	if err := json.Unmarshal(profiles, &tables); err != nil {
+		return decodeFailure(err, version)
+	}
+	result := &Result{Findings: crossRefFindings(tables, cfg), Version: version}
+	if result.Valid() {
+		result.Tables = tables
+	}
+	return result
 }

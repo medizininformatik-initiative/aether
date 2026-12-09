@@ -31,6 +31,10 @@ type StepContext struct {
 	// one); other steps build their own client internally and ignore this.
 	HTTPClient   *services.HTTPClient
 	ShowProgress bool
+
+	// Lookup is the lookup file that the preflight of this command loaded. When
+	// it is nil, the flattening step loads the file itself.
+	Lookup *services.LookupFile
 }
 
 // StepResult reports what a step produced, for the completion transition.

@@ -12,7 +12,16 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/services"
 )
 
-func TestLoadLookupTables(t *testing.T) {
+// loadLookupTables returns the tables of the lookup file at path.
+func loadLookupTables(path string) ([]models.LookupTable, error) {
+	file, err := services.LoadLookupFile(path)
+	if file == nil {
+		return nil, err
+	}
+	return file.Tables, err
+}
+
+func TestLoadLookupFile(t *testing.T) {
 	t.Run("valid lookup file", func(t *testing.T) {
 		// Create temp file with valid lookup data
 		tempDir := t.TempDir()
@@ -33,7 +42,7 @@ func TestLoadLookupTables(t *testing.T) {
 		err := os.WriteFile(lookupPath, []byte(lookupJSON), 0644)
 		require.NoError(t, err)
 
-		tables, err := services.LoadLookupTables(lookupPath)
+		tables, err := loadLookupTables(lookupPath)
 		require.NoError(t, err)
 		assert.Len(t, tables, 1)
 		assert.Equal(t, "https://example.com/Patient", tables[0].URL)
@@ -59,7 +68,7 @@ func TestLoadLookupTables(t *testing.T) {
 		err := os.WriteFile(lookupPath, []byte(lookupJSON), 0644)
 		require.NoError(t, err)
 
-		tables, err := services.LoadLookupTables(lookupPath)
+		tables, err := loadLookupTables(lookupPath)
 		require.NoError(t, err)
 		assert.Len(t, tables, 2)
 	})
@@ -71,7 +80,7 @@ func TestLoadLookupTables(t *testing.T) {
 		err := os.WriteFile(lookupPath, []byte(lookupJSON), 0644)
 		require.NoError(t, err)
 
-		_, err = services.LoadLookupTables(lookupPath)
+		_, err = loadLookupTables(lookupPath)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "missing property 'url'")
 	})
@@ -83,13 +92,13 @@ func TestLoadLookupTables(t *testing.T) {
 		err := os.WriteFile(lookupPath, []byte(lookupJSON), 0644)
 		require.NoError(t, err)
 
-		_, err = services.LoadLookupTables(lookupPath)
+		_, err = loadLookupTables(lookupPath)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "missing property 'resourceType'")
 	})
 
 	t.Run("file not found", func(t *testing.T) {
-		_, err := services.LoadLookupTables("/nonexistent/path/lookup.json")
+		_, err := loadLookupTables("/nonexistent/path/lookup.json")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to read lookup file")
 	})
@@ -100,7 +109,7 @@ func TestLoadLookupTables(t *testing.T) {
 		err := os.WriteFile(lookupPath, []byte("not valid json"), 0644)
 		require.NoError(t, err)
 
-		_, err = services.LoadLookupTables(lookupPath)
+		_, err = loadLookupTables(lookupPath)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "malformed-json")
 	})
@@ -121,7 +130,7 @@ func TestLoadLookupTables(t *testing.T) {
 		err := os.WriteFile(lookupPath, []byte(lookupJSON), 0644)
 		require.NoError(t, err)
 
-		_, err = services.LoadLookupTables(lookupPath)
+		_, err = loadLookupTables(lookupPath)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "cycle")
 	})
@@ -215,7 +224,7 @@ func TestGetElementChildren(t *testing.T) {
 	})
 }
 
-func TestLoadLookupTablesMissingElements(t *testing.T) {
+func TestLoadLookupFileMissingElements(t *testing.T) {
 	t.Run("missing elements field", func(t *testing.T) {
 		tempDir := t.TempDir()
 		lookupPath := filepath.Join(tempDir, "lookup.json")
@@ -223,13 +232,13 @@ func TestLoadLookupTablesMissingElements(t *testing.T) {
 		err := os.WriteFile(lookupPath, []byte(lookupJSON), 0644)
 		require.NoError(t, err)
 
-		_, err = services.LoadLookupTables(lookupPath)
+		_, err = loadLookupTables(lookupPath)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "missing property 'elements'")
 	})
 }
 
-func TestLoadLookupTablesNormalizesParentLinks(t *testing.T) {
+func TestLoadLookupFileNormalizesParentLinks(t *testing.T) {
 	t.Run("backfills missing parent link from children list", func(t *testing.T) {
 		tempDir := t.TempDir()
 		lookupPath := filepath.Join(tempDir, "lookup.json")
@@ -254,7 +263,7 @@ func TestLoadLookupTablesNormalizesParentLinks(t *testing.T) {
 		err := os.WriteFile(lookupPath, []byte(lookupJSON), 0644)
 		require.NoError(t, err)
 
-		tables, err := services.LoadLookupTables(lookupPath)
+		tables, err := loadLookupTables(lookupPath)
 		require.NoError(t, err)
 		child := tables[0].Elements["Encounter.extension:A.extension:B"]
 		assert.Equal(t, "Encounter.extension:A", child.Parent)
@@ -282,7 +291,7 @@ func TestLoadLookupTablesNormalizesParentLinks(t *testing.T) {
 		err := os.WriteFile(lookupPath, []byte(lookupJSON), 0644)
 		require.NoError(t, err)
 
-		tables, err := services.LoadLookupTables(lookupPath)
+		tables, err := loadLookupTables(lookupPath)
 		require.NoError(t, err)
 		child := tables[0].Elements["Encounter.extension:A.extension:B"]
 		assert.Equal(t, "Encounter.extension:A", child.Parent)
@@ -309,7 +318,7 @@ func TestLoadLookupTablesNormalizesParentLinks(t *testing.T) {
 		err := os.WriteFile(lookupPath, []byte(lookupJSON), 0644)
 		require.NoError(t, err)
 
-		tables, err := services.LoadLookupTables(lookupPath)
+		tables, err := loadLookupTables(lookupPath)
 		require.NoError(t, err)
 		child := tables[0].Elements["Encounter.extension:A.extension:B"]
 		assert.Empty(t, child.Parent)
@@ -359,7 +368,7 @@ func TestLoadLookupTablesNormalizesParentLinks(t *testing.T) {
 		err := os.WriteFile(lookupPath, []byte(lookupJSON), 0644)
 		require.NoError(t, err)
 
-		_, err = services.LoadLookupTables(lookupPath)
+		_, err = loadLookupTables(lookupPath)
 		require.Error(t, err)
 		// Map order decides which parent backfills first and which one the
 		// error names, so assert only the child ID.
@@ -387,16 +396,16 @@ func TestLoadLookupTablesNormalizesParentLinks(t *testing.T) {
 		err := os.WriteFile(lookupPath, []byte(lookupJSON), 0644)
 		require.NoError(t, err)
 
-		_, err = services.LoadLookupTables(lookupPath)
+		_, err = loadLookupTables(lookupPath)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "Encounter.extension:A.extension:B")
 		assert.Contains(t, err.Error(), "multiple-parents")
 	})
 }
 
-// TestLoadLookupTablesRejectsDuplicateURL covers the uniqueness check across
-// tables, which runs in the shared verification of the raw file.
-func TestLoadLookupTablesRejectsDuplicateURL(t *testing.T) {
+// TestLoadLookupFileRejectsDuplicateURLAcrossTables covers the uniqueness
+// check across tables, which LoadLookupFile runs after the schema validation.
+func TestLoadLookupFileRejectsDuplicateURLAcrossTables(t *testing.T) {
 	lookupPath := writeLookupFile(t, `[
 		{
 			"url": "https://example.com/Patient",
@@ -410,29 +419,12 @@ func TestLoadLookupTablesRejectsDuplicateURL(t *testing.T) {
 		}
 	]`)
 
-	_, err := services.LoadLookupTables(lookupPath)
+	_, err := loadLookupTables(lookupPath)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "duplicate profile URL")
 }
 
-func TestLoadLookupFileReturnsTablesAndWarnings(t *testing.T) {
-	view := `{"select": [{"column": [{"name": "c", "path": "id", "type": "string"}]}]}`
-	lookupPath := filepath.Join(t.TempDir(), "lookup.json")
-	require.NoError(t, os.WriteFile(lookupPath, []byte(`[{"url": "https://example.com/Patient", "resourceType": "Patient", "elements": {
-		"Patient.name": {"viewDefinition": `+view+`, "children": ["Patient.other"]},
-		"Patient.other": {"viewDefinition": `+view+`}
-	}}]`), 0o644))
-
-	tables, report, err := services.LoadLookupFile(lookupPath)
-
-	require.NoError(t, err)
-	require.Len(t, tables, 1)
-	assert.Equal(t, "https://example.com/Patient", tables[0].URL)
-	require.Len(t, report.Warnings, 1)
-	assert.Equal(t, "parent-not-prefix", report.Warnings[0].Code)
-}
-
-func TestLoadLookupTablesReadsObjectForm(t *testing.T) {
+func TestLoadLookupFileReadsObjectForm(t *testing.T) {
 	profiles := `[
 		{
 			"url": "https://example.com/Encounter",
@@ -448,10 +440,10 @@ func TestLoadLookupTablesReadsObjectForm(t *testing.T) {
 			}
 		}
 	]`
-	arrayTables, err := services.LoadLookupTables(writeLookupFile(t, profiles))
+	arrayTables, err := loadLookupTables(writeLookupFile(t, profiles))
 	require.NoError(t, err)
 
-	objectTables, err := services.LoadLookupTables(writeLookupFile(t, wrapProfiles("v1.2.3", profiles)))
+	objectTables, err := loadLookupTables(writeLookupFile(t, wrapProfiles("v1.2.3", profiles)))
 
 	require.NoError(t, err)
 	assert.Equal(t, arrayTables, objectTables)

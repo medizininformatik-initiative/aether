@@ -29,8 +29,9 @@ func TestReleasedFlatteningLookup(t *testing.T) {
 		t.Skipf("%s not set; set it to a flatteningLookup.json from a fhir-ontology-generator release", lookupPathEnv)
 	}
 
-	tables, err := services.LoadLookupTables(path)
+	file, err := services.LoadLookupFile(path)
 	require.NoError(t, err, "released lookup file must load")
+	tables := file.Tables
 	require.NotEmpty(t, tables, "released lookup file must contain profiles")
 
 	builder := services.NewViewDefinitionBuilder(tables)

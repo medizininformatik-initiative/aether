@@ -53,7 +53,7 @@ func (flatteningStep) Run(ctx *StepContext) (StepResult, error) {
 	logger := ctx.Logger
 	stepName := models.StepFlattening
 
-	crtdl, lookupTables, err := loadFlatteningDefinitions(job, logger)
+	crtdl, lookupTables, err := loadFlatteningDefinitions(ctx)
 	if err != nil {
 		return StepResult{}, err
 	}
@@ -66,11 +66,9 @@ func (flatteningStep) Run(ctx *StepContext) (StepResult, error) {
 		return StepResult{}, fmt.Errorf("failed to create output directory: %w", err)
 	}
 
-	// A flattener that does not answer must fail the step before the stream.
-	flattenerTransport, _ := services.BuildTLSTransport(job.Config.TLS, logger)
-	flattenerClient := flattenerFactory(job.Config.Services.Flattening, job.Config.Retry, flattenerTransport, logger)
-	if err := flattenerClient.HealthCheck(); err != nil {
-		return StepResult{}, fmt.Errorf("flattener check failed: %w", err)
+	flattenerClient, err := newCheckedFlattener(job, logger)
+	if err != nil {
+		return StepResult{}, err
 	}
 
 	files, err := scanFlatteningInput(inputDir, job.JobID, logger)
@@ -78,20 +76,8 @@ func (flatteningStep) Run(ctx *StepContext) (StepResult, error) {
 		return StepResult{}, err
 	}
 
-	viewDefBuilder := services.NewViewDefinitionBuilder(lookupTables)
 	csvWriter := services.NewCSVWriter(outputDir)
-	viewDefWriter := services.NewViewDefinitionWriter(viewDefDir)
-
-	// Drop stale partial files from an earlier failed run, so a retry never
-	// keeps or reports rows it did not write
-	if err := csvWriter.RemovePartials(); err != nil {
-		return StepResult{}, err
-	}
-
-	attributeGroups := services.GetAttributeGroups(crtdl)
-	fmt.Printf("Processing %d attribute group(s)...\n\n", len(attributeGroups))
-
-	views, err := buildGroupViews(attributeGroups, viewDefBuilder, viewDefWriter, logger)
+	attributeGroups, views, err := prepareGroupViews(crtdl, lookupTables, csvWriter, viewDefDir, logger)
 	if err != nil {
 		return StepResult{}, err
 	}
@@ -122,9 +108,45 @@ func (flatteningStep) Run(ctx *StepContext) (StepResult, error) {
 	return StepResult{FilesProcessed: totalFilesWritten}, nil
 }
 
+// prepareGroupViews removes the partial files of an earlier run and builds the
+// view definitions of the attribute groups of the CRTDL.
+func prepareGroupViews(crtdl *models.CRTDLDocument, lookupTables []models.LookupTable, csvWriter *services.CSVWriter, viewDefDir string, logger *lib.Logger) ([]models.AttributeGroup, groupViews, error) {
+	viewDefBuilder := services.NewViewDefinitionBuilder(lookupTables)
+	viewDefWriter := services.NewViewDefinitionWriter(viewDefDir)
+
+	// Drop stale partial files from an earlier failed run, so a retry never
+	// keeps or reports rows it did not write
+	if err := csvWriter.RemovePartials(); err != nil {
+		return nil, groupViews{}, err
+	}
+
+	attributeGroups := services.GetAttributeGroups(crtdl)
+	fmt.Printf("Processing %d attribute group(s)...\n\n", len(attributeGroups))
+
+	views, err := buildGroupViews(attributeGroups, viewDefBuilder, viewDefWriter, logger)
+	if err != nil {
+		return nil, groupViews{}, err
+	}
+	return attributeGroups, views, nil
+}
+
+// newCheckedFlattener builds the flattener client and checks its health. A
+// flattener that does not answer must fail the step before the stream.
+func newCheckedFlattener(job *models.PipelineJob, logger *lib.Logger) (services.Flattener, error) {
+	flattenerTransport, _ := services.BuildTLSTransport(job.Config.TLS, logger)
+	flattenerClient := flattenerFactory(job.Config.Services.Flattening, job.Config.Retry, flattenerTransport, logger)
+	if err := flattenerClient.HealthCheck(); err != nil {
+		return nil, fmt.Errorf("flattener check failed: %w", err)
+	}
+	return flattenerClient, nil
+}
+
 // loadFlatteningDefinitions validates the flattening configuration and loads
-// the CRTDL and the lookup tables.
-func loadFlatteningDefinitions(job *models.PipelineJob, logger *lib.Logger) (*models.CRTDLDocument, []models.LookupTable, error) {
+// the CRTDL and the lookup tables. The lookup tables come from the lookup file
+// of the context. Without one, the step reads the file from the config.
+func loadFlatteningDefinitions(ctx *StepContext) (*models.CRTDLDocument, []models.LookupTable, error) {
+	job := ctx.Job
+	logger := ctx.Logger
 	if err := job.Config.Services.Flattening.Validate(); err != nil {
 		return nil, nil, err
 	}
@@ -142,11 +164,20 @@ func loadFlatteningDefinitions(job *models.PipelineJob, logger *lib.Logger) (*mo
 	}
 
 	lookupPath := job.Config.Services.Flattening.LookupPath
-	logger.Debug("Loading lookup tables", "path", lookupPath)
-	lookupTables, err := services.LoadLookupTables(lookupPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to load lookup tables: %w", err)
+	lookup := ctx.Lookup
+	if lookup == nil {
+		logger.Debug("Loading lookup tables", "path", lookupPath)
+		lookup, err = services.LoadLookupFile(lookupPath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to load lookup tables: %w", err)
+		}
 	}
+	logArgs := []any{"path", lookupPath}
+	if lookup.Version != "" {
+		logArgs = append(logArgs, "version", lookup.Version)
+	}
+	logger.Info("Using lookup file", logArgs...)
+	lookupTables := lookup.Tables
 
 	if err := services.CheckCRTDLAgainstLookup(crtdl, lookupTables); err != nil {
 		return nil, nil, err

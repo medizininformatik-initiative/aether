@@ -32,9 +32,9 @@ type Input struct {
 
 // Result holds what the checks learned. The caller logs the report.
 type Result struct {
-	LookupTables []models.LookupTable
-	// LookupReport is also set when Run returns an error.
-	LookupReport services.LookupReport
+	// Lookup is nil when the lookup check did not run or the file was not
+	// readable. It is also set when Run returns an error.
+	Lookup *services.LookupFile
 }
 
 // ForStart gives the input for a new job: all enabled steps are still to do.
@@ -75,11 +75,14 @@ func forJobSteps(job models.PipelineJob, steps []models.StepName) Input {
 // LogLookupReport writes one INFO line with the version of the lookup file, if
 // it has one. Then it writes one WARN line with the count per code. The
 // locations can fill many kilobytes, so they go to DEBUG only.
-func LogLookupReport(report services.LookupReport, logger *lib.Logger) {
-	if report.Version != "" {
-		logger.Info("Lookup file version", "version", report.Version)
+func LogLookupReport(file *services.LookupFile, logger *lib.Logger) {
+	if file == nil {
+		return
 	}
-	warnings := report.Warnings
+	if file.Version != "" {
+		logger.Info("Lookup file version", "version", file.Version)
+	}
+	warnings := file.Warnings
 	if len(warnings) == 0 {
 		return
 	}
@@ -226,9 +229,13 @@ func parsePreparedCRTDL(s *state) error {
 	return nil
 }
 
-// checkCRTDLAgainstLookup checks that the lookup file covers the CRTDL.
+// checkCRTDLAgainstLookup checks that the lookup file covers the CRTDL. It
+// needs the lookup file that checkLookupFile loaded.
 func checkCRTDLAgainstLookup(s *state) error {
-	return services.CheckCRTDLAgainstLookup(s.crtdl, s.result.LookupTables)
+	if s.result.Lookup == nil {
+		return errors.New("CRTDL check against the lookup file failed: no lookup file is loaded")
+	}
+	return services.CheckCRTDLAgainstLookup(s.crtdl, s.result.Lookup.Tables)
 }
 
 // checkServicesReachable checks the external services that the remaining steps
@@ -279,14 +286,13 @@ func checkFlattener(s *state) error {
 // the job before hours of extraction.
 func checkLookupFile(s *state) error {
 	path := s.in.Config.Services.Flattening.LookupPath
-	tables, report, err := services.LoadLookupFile(path)
-	s.result.LookupReport = report
+	file, err := services.LoadLookupFile(path)
+	s.result.Lookup = file
 	if err != nil {
 		if s.in.JobStatePath != "" {
 			return fmt.Errorf("lookup file check failed: %w\n\nCorrect the lookup file %s", err, path)
 		}
 		return fmt.Errorf("lookup file check failed: %w\n\nCorrect the file at services.flattening.lookup_path before you start the pipeline", err)
 	}
-	s.result.LookupTables = tables
 	return nil
 }

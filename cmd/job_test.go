@@ -94,7 +94,7 @@ func TestExecuteStepManually_ForceRerunsCompletedDIMPStep(t *testing.T) {
 	completed := models.ReplaceStep(*job, models.CompleteStep(d, 1, 0))
 	job = &completed
 
-	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), true)
+	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), true, nil)
 
 	require.NoError(t, err)
 	s, ok := models.GetStepByName(*job, models.StepDIMP)
@@ -156,7 +156,7 @@ func TestExecuteStepManually_ForceRerunOfCompletedJobReflectsInProgressThenCompl
 		job = &done
 	}
 
-	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), true)
+	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), true, nil)
 	require.NoError(t, err)
 
 	mu.Lock()
@@ -215,7 +215,7 @@ func TestExecuteStepManually_ForceRerunOfMidStepInvalidatesDownstream(t *testing
 		job = &done
 	}
 
-	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), true)
+	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), true, nil)
 	require.NoError(t, err)
 
 	dimp, _ := models.GetStepByName(*job, models.StepDIMP)
@@ -264,7 +264,7 @@ func TestExecuteStepManually_BlocksCompletedStepWithoutForce(t *testing.T) {
 	completed := models.ReplaceStep(*job, models.CompleteStep(d, 1, 0))
 	job = &completed
 
-	err := executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), false)
+	err := executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), false, nil)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already completed")
@@ -327,7 +327,7 @@ func TestExecuteStepManually_RunsValidationStep(t *testing.T) {
 		Config:      *config,
 	}
 
-	err = executeStepManually(job, models.StepValidation, config, lib.NewLogger(lib.LogLevelError), false)
+	err = executeStepManually(job, models.StepValidation, config, lib.NewLogger(lib.LogLevelError), false, nil)
 
 	require.NoError(t, err)
 	s, ok := models.GetStepByName(*job, models.StepValidation)
@@ -378,7 +378,7 @@ func TestExecuteStepManually_CompletingLastStepFlipsJobToCompleted(t *testing.T)
 	withImport := models.ReplaceStep(*job, models.CompleteStep(imp, 1, 0))
 	job = &withImport
 
-	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), false)
+	err = executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), false, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, models.JobStatusCompleted, job.Status, "finishing the last step must complete the job")
@@ -418,7 +418,7 @@ func TestExecuteStepManually_FailedStepFailsJob(t *testing.T) {
 	withImport := models.ReplaceStep(*job, models.CompleteStep(imp, 1, 0))
 	job = &withImport
 
-	err := executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), false)
+	err := executeStepManually(job, models.StepDIMP, config, lib.NewLogger(lib.LogLevelError), false, nil)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "dimp step failed")

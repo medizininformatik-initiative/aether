@@ -458,7 +458,8 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err := prepareLockedRun(job, config, stepName, logger); err != nil {
+	lookup, err := prepareLockedRun(job, config, stepName, logger)
+	if err != nil {
 		return err
 	}
 
@@ -466,7 +467,7 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 
 	// Execute the step (with lock held). executeStepManually already contextualizes
 	// every error path, so return it as-is rather than double-wrapping.
-	if err := executeStepManually(job, stepName, config, logger, forceFlag); err != nil {
+	if err := executeStepManually(job, stepName, config, logger, forceFlag, lookup); err != nil {
 		return err
 	}
 
@@ -485,11 +486,12 @@ func refuseBlockedRun(out io.Writer, config *models.ProjectConfig, job *models.P
 }
 
 // prepareLockedRun applies the config file to the job when --force is set, and
-// runs the preflight of the step. The caller holds the job lock.
-func prepareLockedRun(job *models.PipelineJob, config *models.ProjectConfig, stepName models.StepName, logger *lib.Logger) error {
+// runs the preflight of the step. It returns the lookup file that the preflight
+// loaded. The caller holds the job lock.
+func prepareLockedRun(job *models.PipelineJob, config *models.ProjectConfig, stepName models.StepName, logger *lib.Logger) (*services.LookupFile, error) {
 	if forceFlag {
 		if err := applyConfigToJob(job, config); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	return runJobPreflight(config.JobsDir, job.JobID, preflight.ForStep(*job, stepName), logger)
@@ -666,12 +668,12 @@ func refuseCompletedStep(job models.PipelineJob, stepName models.StepName, force
 // executeStepManually runs a single pipeline step through the shared RunStep seam —
 // the same lifecycle the automatic RunLoop uses — keeping job status derived from its
 // steps (see DeriveJobStatus) and recording job-level failure on error.
-func executeStepManually(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, logger *lib.Logger, force bool) error {
+func executeStepManually(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, logger *lib.Logger, force bool, lookup *services.LookupFile) error {
 	if err := resetCompletedStep(job, stepName, config, force); err != nil {
 		return err
 	}
 
-	ctx, err := newManualStepContext(job, stepName, config, logger)
+	ctx, err := newManualStepContext(job, stepName, config, logger, lookup)
 	if err != nil {
 		return err
 	}
@@ -710,12 +712,13 @@ func resetCompletedStep(job *models.PipelineJob, stepName models.StepName, confi
 // newManualStepContext builds the step context. An import step must match the
 // input type of the job and takes the manual HTTP client. Other steps build their
 // own client and ignore ctx.HTTPClient.
-func newManualStepContext(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, logger *lib.Logger) (*pipeline.StepContext, error) {
+func newManualStepContext(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, logger *lib.Logger, lookup *services.LookupFile) (*pipeline.StepContext, error) {
 	ctx := &pipeline.StepContext{
 		Job:          job,
 		Layout:       services.NewJobLayout(config.JobsDir, job.JobID, job.Config.Pipeline.EnabledSteps),
 		Logger:       logger,
 		ShowProgress: true,
+		Lookup:       lookup,
 	}
 	if !isImportStep(stepName) {
 		return ctx, nil

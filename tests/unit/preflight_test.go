@@ -58,8 +58,8 @@ func TestPreflightRun_FailsOnBadLookupFileAndReturnsReport(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "lookup file check failed")
 	assert.Contains(t, err.Error(), "before you start the pipeline")
-	require.Len(t, res.LookupReport.Warnings, 1)
-	assert.Equal(t, "unresolved-child", res.LookupReport.Warnings[0].Code)
+	require.Len(t, res.Lookup.Warnings, 1)
+	assert.Equal(t, "unresolved-child", res.Lookup.Warnings[0].Code)
 }
 
 func TestPreflightRun_DoesNotReadLookupFileWithoutFlattening(t *testing.T) {
@@ -109,7 +109,7 @@ func TestPreflightRun_SkipsCRTDLChecksWithoutCRTDL(t *testing.T) {
 	})
 
 	require.NoError(t, err)
-	assert.Len(t, res.LookupTables, 1)
+	assert.Len(t, res.Lookup.Tables, 1)
 }
 
 // preflightFixtureLookup holds the profiles of the CRTDL fixture.
@@ -617,8 +617,8 @@ func TestPreflightRun_ChecksCRTDLAgainstObjectFormLookup(t *testing.T) {
 	res, err := preflight.Run(preflight.ForStart(config, validCRTDLFixture))
 
 	require.NoError(t, err)
-	assert.Equal(t, "v2.0.0", res.LookupReport.Version)
-	assert.Len(t, res.LookupTables, 2)
+	assert.Equal(t, "v2.0.0", res.Lookup.Version)
+	assert.Len(t, res.Lookup.Tables, 2)
 }
 
 func TestPreflightRun_ChecksEnrichedCRTDLAgainstLookup(t *testing.T) {
@@ -699,7 +699,7 @@ func runAndLog(t *testing.T, lookupPath string, logger *lib.Logger) error {
 	config := preflightFlatteningConfig(lookupPath, models.StepFlattening)
 	config.Services.Flattening.ServiceURL = preflightFlattenerURL(t)
 	res, err := preflight.Run(preflight.ForStart(config, ""))
-	preflight.LogLookupReport(res.LookupReport, logger)
+	preflight.LogLookupReport(res.Lookup, logger)
 	return err
 }
 
@@ -804,7 +804,7 @@ func TestPreflightLogLookupReport_LogsVersion(t *testing.T) {
 			var logOutput bytes.Buffer
 			logger := lib.NewLoggerWithWriter(lib.LogLevelInfo, &logOutput)
 
-			preflight.LogLookupReport(services.LookupReport{Version: tc.version}, logger)
+			preflight.LogLookupReport(&services.LookupFile{Version: tc.version}, logger)
 
 			output := logOutput.String()
 			if tc.logged {
@@ -825,6 +825,47 @@ func TestPreflightRun_ReturnsLookupReportWhenCRTDLDoesNotMatchLookup(t *testing.
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CRTDL does not match the lookup file")
-	require.Len(t, res.LookupReport.Warnings, 1)
-	assert.Equal(t, "parent-not-prefix", res.LookupReport.Warnings[0].Code)
+	require.Len(t, res.Lookup.Warnings, 1)
+	assert.Equal(t, "parent-not-prefix", res.Lookup.Warnings[0].Code)
+}
+
+func TestPreflightRun_ReturnsLookupFileWithTablesVersionAndWarnings(t *testing.T) {
+	lookupPath := writePreflightLookupContent(t, `{"version": "v4.0.0", "profiles": [{
+		"url": "https://example.com/StructureDefinition/TestProfile",
+		"resourceType": "Patient",
+		"elements": {
+			"Patient.name": {"viewDefinition": `+preflightViewDefinition+`, "children": ["Patient.other"]},
+			"Patient.other": {"viewDefinition": `+preflightViewDefinition+`}
+		}
+	}]}`)
+	config := preflightFlatteningConfig(lookupPath, models.StepFlattening)
+	config.Services.Flattening.ServiceURL = preflightFlattenerURL(t)
+
+	res, err := preflight.Run(preflight.ForStart(config, ""))
+
+	require.NoError(t, err)
+	require.NotNil(t, res.Lookup)
+	assert.Equal(t, "v4.0.0", res.Lookup.Version)
+	require.Len(t, res.Lookup.Warnings, 1)
+	assert.Equal(t, "parent-not-prefix", res.Lookup.Warnings[0].Code)
+	require.Len(t, res.Lookup.Tables, 1)
+	assert.Equal(t, "Patient.name", res.Lookup.Tables[0].Elements["Patient.other"].Parent)
+}
+
+func TestPreflightRun_LeavesLookupNilWhenLookupFileIsNotReadable(t *testing.T) {
+	config := preflightFlatteningConfig(filepath.Join(t.TempDir(), "absent.json"), models.StepFlattening)
+
+	res, err := preflight.Run(preflight.ForStart(config, ""))
+
+	require.Error(t, err)
+	assert.Nil(t, res.Lookup)
+}
+
+func TestPreflightLogLookupReport_LogsNothingForNilFile(t *testing.T) {
+	var logOutput bytes.Buffer
+	logger := lib.NewLoggerWithWriter(lib.LogLevelDebug, &logOutput)
+
+	preflight.LogLookupReport(nil, logger)
+
+	assert.Empty(t, logOutput.String())
 }

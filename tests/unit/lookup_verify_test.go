@@ -22,7 +22,7 @@ func writeLookupFile(t *testing.T, content string) string {
 // minimalViewDefinition is the smallest viewDefinition the lookup schema accepts.
 const minimalViewDefinition = `{"select": [{"column": [{"name": "family", "path": "name.family", "type": "string"}]}]}`
 
-func TestVerifyLookupFileAcceptsValidFile(t *testing.T) {
+func TestLoadLookupFileAcceptsValidFile(t *testing.T) {
 	path := writeLookupFile(t, `[
 		{
 			"url": "https://example.com/StructureDefinition/TestProfile",
@@ -34,13 +34,13 @@ func TestVerifyLookupFileAcceptsValidFile(t *testing.T) {
 		}
 	]`)
 
-	report, err := services.VerifyLookupFile(path)
+	report, err := services.LoadLookupFile(path)
 
 	require.NoError(t, err)
 	assert.Empty(t, report.Warnings)
 }
 
-func TestVerifyLookupFileAggregatesUnresolvedChildrenIntoOneWarning(t *testing.T) {
+func TestLoadLookupFileAggregatesUnresolvedChildrenIntoOneWarning(t *testing.T) {
 	path := writeLookupFile(t, `[
 		{
 			"url": "https://example.com/StructureDefinition/TestProfile",
@@ -51,7 +51,7 @@ func TestVerifyLookupFileAggregatesUnresolvedChildrenIntoOneWarning(t *testing.T
 		}
 	]`)
 
-	report, err := services.VerifyLookupFile(path)
+	report, err := services.LoadLookupFile(path)
 
 	require.NoError(t, err)
 	require.Len(t, report.Warnings, 1)
@@ -61,7 +61,7 @@ func TestVerifyLookupFileAggregatesUnresolvedChildrenIntoOneWarning(t *testing.T
 	assert.Contains(t, report.Warnings[0].Locations, "Patient.name.gone")
 }
 
-func TestVerifyLookupFileMergesOneWarningCodeAcrossTables(t *testing.T) {
+func TestLoadLookupFileMergesOneWarningCodeAcrossTables(t *testing.T) {
 	path := writeLookupFile(t, `[
 		{
 			"url": "https://example.com/StructureDefinition/ProfileA",
@@ -79,7 +79,7 @@ func TestVerifyLookupFileMergesOneWarningCodeAcrossTables(t *testing.T) {
 		}
 	]`)
 
-	report, err := services.VerifyLookupFile(path)
+	report, err := services.LoadLookupFile(path)
 
 	require.NoError(t, err)
 	require.Len(t, report.Warnings, 1)
@@ -88,7 +88,7 @@ func TestVerifyLookupFileMergesOneWarningCodeAcrossTables(t *testing.T) {
 	assert.Contains(t, report.Warnings[0].Locations, "ProfileB")
 }
 
-func TestVerifyLookupFileKeepsDistinctWarningCodesSeparate(t *testing.T) {
+func TestLoadLookupFileKeepsDistinctWarningCodesSeparate(t *testing.T) {
 	// "Patient.name" has an unresolved child, and "Patient.other" does not
 	// extend "Patient.name", so two different warning codes fire.
 	path := writeLookupFile(t, `[
@@ -102,7 +102,7 @@ func TestVerifyLookupFileKeepsDistinctWarningCodesSeparate(t *testing.T) {
 		}
 	]`)
 
-	report, err := services.VerifyLookupFile(path)
+	report, err := services.LoadLookupFile(path)
 
 	require.NoError(t, err)
 	require.Len(t, report.Warnings, 2)
@@ -110,7 +110,7 @@ func TestVerifyLookupFileKeepsDistinctWarningCodesSeparate(t *testing.T) {
 	assert.Equal(t, "parent-not-prefix", report.Warnings[1].Code)
 }
 
-func TestVerifyLookupFileReturnsWarningsWithoutError(t *testing.T) {
+func TestLoadLookupFileReturnsWarningsWithoutError(t *testing.T) {
 	// "Patient.other" does not extend "Patient.name", so the parent-not-prefix
 	// warning fires; the file stays valid.
 	path := writeLookupFile(t, `[
@@ -124,7 +124,7 @@ func TestVerifyLookupFileReturnsWarningsWithoutError(t *testing.T) {
 		}
 	]`)
 
-	report, err := services.VerifyLookupFile(path)
+	report, err := services.LoadLookupFile(path)
 
 	require.NoError(t, err)
 	require.Len(t, report.Warnings, 1)
@@ -132,57 +132,9 @@ func TestVerifyLookupFileReturnsWarningsWithoutError(t *testing.T) {
 	assert.Equal(t, 1, report.Warnings[0].Count)
 }
 
-func TestVerifyLookupFileRejectsDuplicateURL(t *testing.T) {
-	path := writeLookupFile(t, `[
-		{
-			"url": "https://example.com/StructureDefinition/TestProfile",
-			"resourceType": "Patient",
-			"elements": {"Patient.name": {"viewDefinition": `+minimalViewDefinition+`}}
-		},
-		{
-			"url": "https://example.com/StructureDefinition/TestProfile",
-			"resourceType": "Patient",
-			"elements": {"Patient.name": {"viewDefinition": `+minimalViewDefinition+`}}
-		}
-	]`)
-
-	_, err := services.VerifyLookupFile(path)
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "duplicate profile URL")
-}
-
-func TestVerifyLookupFileReturnsWarningsWithError(t *testing.T) {
-	path := writeLookupFile(t, `[
-		{
-			"url": "https://example.com/StructureDefinition/TestProfile",
-			"resourceType": "Patient",
-			"elements": {"Patient.name": {"viewDefinition": `+minimalViewDefinition+`, "children": ["Patient.name.missing"]}}
-		},
-		{
-			"url": "https://example.com/StructureDefinition/TestProfile",
-			"resourceType": "Patient",
-			"elements": {"Patient.name": {"viewDefinition": `+minimalViewDefinition+`}}
-		}
-	]`)
-
-	report, err := services.VerifyLookupFile(path)
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "duplicate profile URL")
-	require.Len(t, report.Warnings, 1)
-	assert.Equal(t, "unresolved-child", report.Warnings[0].Code)
-}
-
-func TestVerifyLookupFileRejectsMissingFile(t *testing.T) {
-	_, err := services.VerifyLookupFile(filepath.Join(t.TempDir(), "absent.json"))
-	require.Error(t, err)
-}
-
-// TestLoadLookupTablesRejectsSchemaViolation shows that LoadLookupTables uses
-// the flattenlookup library as its validator: an element without a
-// viewDefinition violates the schema, which the old field checks did not see.
-func TestLoadLookupTablesRejectsSchemaViolation(t *testing.T) {
+// TestLoadLookupFileRejectsSchemaViolation shows that LoadLookupFile validates
+// against the schema: an element without a viewDefinition violates it.
+func TestLoadLookupFileRejectsSchemaViolation(t *testing.T) {
 	path := writeLookupFile(t, `[
 		{
 			"url": "https://example.com/StructureDefinition/TestProfile",
@@ -193,7 +145,7 @@ func TestLoadLookupTablesRejectsSchemaViolation(t *testing.T) {
 		}
 	]`)
 
-	_, err := services.LoadLookupTables(path)
+	_, err := loadLookupTables(path)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "schema-violation")
@@ -209,28 +161,28 @@ func wrapProfiles(version, profiles string) string {
 	return fmt.Sprintf(`{"version": %q, "profiles": %s}`, version, profiles)
 }
 
-func TestVerifyLookupFileReportsVersionOfObjectForm(t *testing.T) {
+func TestLoadLookupFileReportsVersionOfObjectForm(t *testing.T) {
 	path := writeLookupFile(t, wrapProfiles("v1.2.3", "["+profileTable+"]"))
 
-	report, err := services.VerifyLookupFile(path)
+	report, err := services.LoadLookupFile(path)
 
 	require.NoError(t, err)
 	assert.Equal(t, "v1.2.3", report.Version)
 }
 
-func TestVerifyLookupFileReportsNoVersionForArrayForm(t *testing.T) {
+func TestLoadLookupFileReportsNoVersionForArrayForm(t *testing.T) {
 	path := writeLookupFile(t, "["+profileTable+"]")
 
-	report, err := services.VerifyLookupFile(path)
+	report, err := services.LoadLookupFile(path)
 
 	require.NoError(t, err)
 	assert.Empty(t, report.Version)
 }
 
-func TestVerifyLookupFileRejectsDuplicateURLInObjectForm(t *testing.T) {
+func TestLoadLookupFileRejectsDuplicateURLInObjectForm(t *testing.T) {
 	path := writeLookupFile(t, wrapProfiles("v1", "["+profileTable+","+profileTable+"]"))
 
-	report, err := services.VerifyLookupFile(path)
+	report, err := services.LoadLookupFile(path)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "duplicate profile URL")

@@ -207,7 +207,7 @@ func runPipelineStart(cmd *cobra.Command, args []string) error {
 	res, err := preflight.Run(preflight.ForStart(*config, crtdlPath))
 	if err != nil {
 		// The report can explain the failure, and no job.log exists yet.
-		preflight.LogLookupReport(res.LookupReport, logger)
+		preflight.LogLookupReport(res.Lookup, logger)
 		return err
 	}
 	warnUnattendedExtractions(os.Stdout, config.JobsDir, args[0], logger)
@@ -218,8 +218,8 @@ func runPipelineStart(cmd *cobra.Command, args []string) error {
 	}
 	// The lookup report is logged after job.log is attached, so job.log
 	// keeps the locations also without --verbose.
-	preflight.LogLookupReport(res.LookupReport, logger)
-	return runStartJob(config, job, logger)
+	preflight.LogLookupReport(res.Lookup, logger)
+	return runStartJob(config, job, logger, res.Lookup)
 }
 
 // warnUnattendedExtractions warns about each stopped job whose TORCH job can
@@ -377,7 +377,7 @@ func createStartJob(config *models.ProjectConfig, crtdlPath, inputSource string,
 
 // runStartJob holds the job lock and runs the job until it completes, pauses
 // or fails.
-func runStartJob(config *models.ProjectConfig, job *models.PipelineJob, logger *lib.Logger) error {
+func runStartJob(config *models.ProjectConfig, job *models.PipelineJob, logger *lib.Logger, lookup *services.LookupFile) error {
 	stopRequested := services.NewStopRequestCheck(config.JobsDir, job.JobID)
 	lock, err := services.AcquireJobLock(config.JobsDir, job.JobID, logger)
 	if err != nil {
@@ -395,7 +395,7 @@ func runStartJob(config *models.ProjectConfig, job *models.PipelineJob, logger *
 
 	fmt.Printf("Starting %s step...\n", startedJob.CurrentStep)
 
-	final, err := pipeline.RunLoop(startedJob, logger, pipeline.RunOptions{NoProgress: noProgress})
+	final, err := pipeline.RunLoop(startedJob, logger, pipeline.RunOptions{NoProgress: noProgress, Lookup: lookup})
 	if err != nil {
 		if errors.Is(err, pipeline.ErrPaused) {
 			return nil // Paused at a wait step; RunLoop persisted the state.
@@ -489,11 +489,7 @@ func runPipelineContinue(cmd *cobra.Command, args []string) error {
 	}
 	defer releaseJobLock(lock, logger)
 
-	if err := runJobPreflight(config.JobsDir, jobID, preflight.ForJob(*job), logger); err != nil {
-		return err
-	}
-
-	job, done, err = resumeJobStep(config, job, logger)
+	job, lookup, done, err := preflightAndResume(config, job, logger)
 	if err != nil || done {
 		return err
 	}
@@ -502,20 +498,35 @@ func runPipelineContinue(cmd *cobra.Command, args []string) error {
 
 	defer installStopTriggers(config.JobsDir, jobID, stopRequested, logger)()
 
-	return runLoopAndReport(job, logger)
+	return runLoopAndReport(job, logger, lookup)
+}
+
+// preflightAndResume runs the preflight of the job and then resumes its
+// current step. It returns the lookup file that the preflight loaded.
+func preflightAndResume(config *models.ProjectConfig, job *models.PipelineJob, logger *lib.Logger) (*models.PipelineJob, *services.LookupFile, bool, error) {
+	lookup, err := runJobPreflight(config.JobsDir, job.JobID, preflight.ForJob(*job), logger)
+	if err != nil {
+		return job, nil, false, err
+	}
+	job, done, err := resumeJobStep(config, job, logger)
+	return job, lookup, done, err
 }
 
 // runJobPreflight attaches the job.log of the job to the logger and runs the
-// preflight. Call it only with the job lock held, because it writes to the
-// job.log.
-func runJobPreflight(jobsDir string, jobID string, in preflight.Input, logger *lib.Logger) error {
+// preflight. It returns the lookup file that the preflight loaded, or nil when
+// the preflight fails. Call it only with the job lock held, because it writes
+// to the job.log.
+func runJobPreflight(jobsDir string, jobID string, in preflight.Input, logger *lib.Logger) (*services.LookupFile, error) {
 	if err := logger.AttachJobLogFile(services.GetJobLogFilePath(jobsDir, jobID)); err != nil {
-		return fmt.Errorf("failed to attach job log file: %w", err)
+		return nil, fmt.Errorf("failed to attach job log file: %w", err)
 	}
 	res, err := preflight.Run(in)
 	// The report goes to job.log also when a check fails.
-	preflight.LogLookupReport(res.LookupReport, logger)
-	return err
+	preflight.LogLookupReport(res.Lookup, logger)
+	if err != nil {
+		return nil, err
+	}
+	return res.Lookup, nil
 }
 
 func releaseJobLock(lock *services.JobLock, logger *lib.Logger) {
@@ -594,8 +605,8 @@ func advanceCompletedStep(config *models.ProjectConfig, job *models.PipelineJob,
 	return advancedJob, false, nil
 }
 
-func runLoopAndReport(job *models.PipelineJob, logger *lib.Logger) error {
-	final, err := pipeline.RunLoop(job, logger, pipeline.RunOptions{NoProgress: noProgress})
+func runLoopAndReport(job *models.PipelineJob, logger *lib.Logger, lookup *services.LookupFile) error {
+	final, err := pipeline.RunLoop(job, logger, pipeline.RunOptions{NoProgress: noProgress, Lookup: lookup})
 	if err != nil {
 		if errors.Is(err, pipeline.ErrPaused) {
 			return nil // Still paused at a wait step; RunLoop persisted the state.

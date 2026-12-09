@@ -85,6 +85,16 @@ lookup tables, and an object with the keys `version` and `profiles`. The
 writes the version to the log at the start. The version can be an empty string.
 In that case, aether writes no version line.
 
+When the flattening step is still to do, `aether pipeline start` and
+`aether pipeline continue` read the lookup file one time, in the check before
+the first step. `aether job run` reads the lookup file only when it runs the
+flattening step. The flattening step of that command uses the lookup file from
+this check. If you change the file while the command runs, the change has no
+effect on that command. The next `aether pipeline continue` or
+`aether job run` of the flattening step reads the changed file. The flattening
+step writes the path of the lookup file to the job log. If the file has a
+version, the step also writes the version.
+
 aether also checks the CRTDL against the lookup file. The check uses the
 effective CRTDL, which includes the attributes and groups that CRTDL
 preprocessing adds. Each `groupReference` must be a profile URL in the lookup

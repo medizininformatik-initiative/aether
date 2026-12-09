@@ -1,37 +1,15 @@
 package flattenlookup
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
 	"strings"
 )
 
-// lookupTable and lookupElement mirror only the fields the cross-reference
-// checks need. Structural soundness is already guaranteed by the schema.
-type lookupTable struct {
-	URL      string                   `json:"url"`
-	Elements map[string]lookupElement `json:"elements"`
-}
-
-type lookupElement struct {
-	// Parent is the deprecated stored parent link. The schema rejects an empty
-	// string, so a non-empty value means the field is present.
-	Parent   string   `json:"parent"`
-	Children []string `json:"children"`
-}
-
 // crossRefFindings checks the invariants that the JSON Schema cannot express.
-// It expects the array of lookup tables, as Unwrap returns it.
-func crossRefFindings(profiles []byte, cfg options) []Finding {
-	var tables []lookupTable
-	if err := json.Unmarshal(profiles, &tables); err != nil {
-		// The schema pass accepts only a structurally sound document,
-		// so this cannot happen for input that got this far.
-		panic(fmt.Sprintf("cross-reference unmarshal after schema pass: %v", err))
-	}
-
+// It expects the tables of a document that passed the schema validation.
+func crossRefFindings(tables []Table, cfg options) []Finding {
 	var findings []Finding
 	for _, table := range tables {
 		parentOf, ambiguous, resolveFindings := deriveParents(table)
@@ -46,7 +24,7 @@ func crossRefFindings(profiles []byte, cfg options) []Finding {
 // deriveParents builds the parent link of every element from the children lists
 // of the other elements. The lookup format stores only the children direction.
 // The second result holds the elements that more than one element claims.
-func deriveParents(table lookupTable) (map[string]string, map[string]bool, []Finding) {
+func deriveParents(table Table) (map[string]string, map[string]bool, []Finding) {
 	ids := sortedIDs(table)
 	claims := make(map[string][]string, len(table.Elements))
 
@@ -106,7 +84,7 @@ func quoteJoin(ids []string) string {
 // field is only a note about style, so it stays quiet outside verbose mode. A
 // stored value that disagrees with the derived link is a defect and is always
 // reported.
-func storedParentFindings(table lookupTable, parentOf map[string]string, ambiguous map[string]bool, cfg options) []Finding {
+func storedParentFindings(table Table, parentOf map[string]string, ambiguous map[string]bool, cfg options) []Finding {
 	var findings []Finding
 	for _, id := range sortedIDs(table) {
 		stored := table.Elements[id].Parent
@@ -128,28 +106,36 @@ func storedParentFindings(table lookupTable, parentOf map[string]string, ambiguo
 		if ambiguous[id] {
 			continue
 		}
-		derived, ok := parentOf[id]
-		if ok && derived == stored {
-			continue
+		if message, mismatch := parentMismatchMessage(stored, id, parentOf); mismatch {
+			findings = append(findings, Finding{
+				Severity: SeverityWarning,
+				Code:     "parent-mismatch",
+				Table:    table.URL,
+				Element:  id,
+				Message:  message,
+			})
 		}
-		message := fmt.Sprintf("the deprecated parent field says %q, but the children lists derive %q; consumers use the derived link", stored, derived)
-		if !ok {
-			message = fmt.Sprintf("the deprecated parent field says %q, but no element lists this element in its children; consumers derive no parent", stored)
-		}
-		findings = append(findings, Finding{
-			Severity: SeverityWarning,
-			Code:     "parent-mismatch",
-			Table:    table.URL,
-			Element:  id,
-			Message:  message,
-		})
 	}
 	return findings
 }
 
+// parentMismatchMessage compares the stored parent of an element with the
+// derived parent. It returns the message of the mismatch, or false when both
+// agree.
+func parentMismatchMessage(stored, id string, parentOf map[string]string) (string, bool) {
+	derived, ok := parentOf[id]
+	if ok && derived == stored {
+		return "", false
+	}
+	if !ok {
+		return fmt.Sprintf("the deprecated parent field says %q, but no element lists this element in its children; consumers derive no parent", stored), true
+	}
+	return fmt.Sprintf("the deprecated parent field says %q, but the children lists derive %q; consumers use the derived link", stored, derived), true
+}
+
 // prefixFindings checks the naming convention: a child ID extends the ID of its
 // derived parent at a '.' or ':' boundary.
-func prefixFindings(table lookupTable, parentOf map[string]string) []Finding {
+func prefixFindings(table Table, parentOf map[string]string) []Finding {
 	var findings []Finding
 	for _, id := range sortedIDs(table) {
 		parent, ok := parentOf[id]
@@ -181,7 +167,7 @@ func isPrefixAtBoundary(ancestor, id string) bool {
 
 // sortedIDs returns the element IDs of a table in a stable order, so that
 // findings do not depend on Go map iteration order.
-func sortedIDs(table lookupTable) []string {
+func sortedIDs(table Table) []string {
 	ids := make([]string, 0, len(table.Elements))
 	for id := range table.Elements {
 		ids = append(ids, id)
@@ -193,45 +179,53 @@ func sortedIDs(table lookupTable) []string {
 // childCycleFindings reports one error per distinct cycle in the children
 // graph. It walks the derived parent links, which point along the same edges
 // in the opposite direction.
-func childCycleFindings(table lookupTable, parentOf map[string]string) []Finding {
-	const (
-		unvisited = 0
-		inPath    = 1
-		done      = 2
-	)
+func childCycleFindings(table Table, parentOf map[string]string) []Finding {
 	state := make(map[string]int, len(table.Elements))
 
 	var findings []Finding
 	for _, start := range sortedIDs(table) {
-		if state[start] != unvisited {
+		if state[start] != walkUnvisited {
 			continue
 		}
-		var path []string
-		current := start
-		for {
-			state[current] = inPath
-			path = append(path, current)
-			next, ok := parentOf[current]
-			if !ok || state[next] == done {
-				break
-			}
-			if state[next] == inPath {
-				cycleStart := slices.Index(path, next)
-				cycle := path[cycleStart:]
-				findings = append(findings, Finding{
-					Severity: SeverityError,
-					Code:     "child-cycle",
-					Table:    table.URL,
-					Element:  cycle[0],
-					Message:  fmt.Sprintf("children form a cycle: %s", strings.Join(append(cycle, cycle[0]), " -> ")),
-				})
-				break
-			}
-			current = next
+		path, cycle := walkParents(start, parentOf, state)
+		if cycle != nil {
+			findings = append(findings, Finding{
+				Severity: SeverityError,
+				Code:     "child-cycle",
+				Table:    table.URL,
+				Element:  cycle[0],
+				Message:  fmt.Sprintf("children form a cycle: %s", strings.Join(append(cycle, cycle[0]), " -> ")),
+			})
 		}
 		for _, id := range path {
-			state[id] = done
+			state[id] = walkDone
 		}
 	}
 	return findings
+}
+
+// States of an element in the walk along the derived parent links.
+const (
+	walkUnvisited = 0
+	walkInPath    = 1
+	walkDone      = 2
+)
+
+// walkParents follows the derived parent links from start until the chain ends,
+// reaches a finished element or closes a cycle. It returns the visited path and
+// the cycle, which is nil when the walk found none.
+func walkParents(start string, parentOf map[string]string, state map[string]int) (path, cycle []string) {
+	current := start
+	for {
+		state[current] = walkInPath
+		path = append(path, current)
+		next, ok := parentOf[current]
+		if !ok || state[next] == walkDone {
+			return path, nil
+		}
+		if state[next] == walkInPath {
+			return path, path[slices.Index(path, next):]
+		}
+		current = next
+	}
 }

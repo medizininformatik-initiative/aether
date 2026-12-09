@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	flattenlookup "github.com/medizininformatik-initiative/aether/internal/lib/flattenlookup"
@@ -493,5 +494,133 @@ func TestObjectFormGetsCrossReferenceChecks(t *testing.T) {
 				t.Fatalf("expected a %s error, got: %v", tc.code, result.Findings)
 			}
 		})
+	}
+}
+
+const validLookupWithStoredParent = `[
+  {
+    "url": "https://example.org/StructureDefinition/Patient",
+    "resourceType": "Patient",
+    "elements": {
+      "Patient.name": {
+        "children": ["Patient.name.family"],
+        "viewDefinition": {"forEachOrNull": "name", "select": []}
+      },
+      "Patient.name.family": {
+        "parent": "Patient.other",
+        "viewDefinition": {
+          "select": [
+            {"column": [{"name": "family", "path": "family", "type": "string"}]}
+          ]
+        }
+      }
+    }
+  }
+]`
+
+func TestValidateReturnsDecodedTablesOfArrayForm(t *testing.T) {
+	result := flattenlookup.Validate([]byte(validLookup))
+
+	if !result.Valid() {
+		t.Fatalf("expected no errors, got: %v", result.Findings)
+	}
+	if len(result.Tables) != 1 {
+		t.Fatalf("expected one table, got: %v", result.Tables)
+	}
+	table := result.Tables[0]
+	if table.URL != "https://example.org/StructureDefinition/Patient" || table.ResourceType != "Patient" {
+		t.Fatalf("unexpected table: %+v", table)
+	}
+	if got := table.Elements["Patient.name"].Children; len(got) != 1 || got[0] != "Patient.name.family" {
+		t.Fatalf("unexpected children: %v", got)
+	}
+}
+
+func TestValidateReturnsSameTablesForObjectForm(t *testing.T) {
+	arrayResult := flattenlookup.Validate([]byte(validLookup))
+	objectResult := flattenlookup.Validate([]byte(`{"version": "v1.2.3", "profiles": ` + validLookup + `}`))
+
+	if objectResult.Version != "v1.2.3" {
+		t.Fatalf("expected version v1.2.3, got %q", objectResult.Version)
+	}
+	if !reflect.DeepEqual(arrayResult.Tables, objectResult.Tables) {
+		t.Fatalf("tables differ: %v vs %v", arrayResult.Tables, objectResult.Tables)
+	}
+}
+
+func TestValidateKeepsStoredParentInTables(t *testing.T) {
+	result := flattenlookup.Validate([]byte(validLookupWithStoredParent))
+
+	if len(result.Tables) != 1 {
+		t.Fatalf("expected one table, got: %v", result.Tables)
+	}
+	if got := result.Tables[0].Elements["Patient.name.family"].Parent; got != "Patient.other" {
+		t.Fatalf("expected the stored parent unchanged, got %q", got)
+	}
+}
+
+func TestValidateReturnsNoTablesForSchemaViolation(t *testing.T) {
+	result := flattenlookup.Validate([]byte(`[{"resourceType": "Patient", "elements": {}}]`))
+
+	if result.Valid() {
+		t.Fatal("expected invalid result")
+	}
+	if result.Tables != nil {
+		t.Fatalf("expected no tables, got: %v", result.Tables)
+	}
+}
+
+func TestValidateReturnsNoTablesForChildCycle(t *testing.T) {
+	result := flattenlookup.Validate([]byte(`[{"url": "https://example.org/StructureDefinition/Patient", "resourceType": "Patient", "elements": {
+	  "Patient.a": {"children": ["Patient.b"], "viewDefinition": {"select": []}},
+	  "Patient.b": {"children": ["Patient.a"], "viewDefinition": {"select": []}}
+	}}]`))
+
+	if result.Valid() {
+		t.Fatal("expected invalid result")
+	}
+	if result.Tables != nil {
+		t.Fatalf("expected no tables, got: %v", result.Tables)
+	}
+}
+
+func TestValidateReturnsNoTablesForMalformedJSON(t *testing.T) {
+	result := flattenlookup.Validate([]byte(`{not json`))
+
+	if result.Tables != nil {
+		t.Fatalf("expected no tables, got: %v", result.Tables)
+	}
+}
+
+// TestDecodeFailureAfterSchemaPassKeepsVersion uses a duplicate key: the
+// schema sees the last value, the decoder fails on the first value.
+func TestDecodeFailureAfterSchemaPassKeepsVersion(t *testing.T) {
+	data := []byte(`{"version":"v9","profiles":[{"url":5,"url":"u","resourceType":"Patient","elements":{}}]}`)
+
+	result := flattenlookup.Validate(data)
+
+	if result.Valid() {
+		t.Fatal("expected an error finding")
+	}
+	if result.Version != "v9" {
+		t.Errorf("Version = %q, want %q", result.Version, "v9")
+	}
+}
+
+// TestValidateDoesNotPanicOnDuplicateEnvelopeKey uses a duplicate key: the
+// schema sees the last value, the envelope decoder fails on the first value.
+func TestValidateDoesNotPanicOnDuplicateEnvelopeKey(t *testing.T) {
+	data := []byte(`{"version":5,"version":"v9","profiles":[]}`)
+
+	result := flattenlookup.Validate(data)
+
+	if result.Valid() {
+		t.Fatal("expected an error finding")
+	}
+	if got := result.Findings[0].Code; got != "schema-violation" {
+		t.Errorf("Code = %q, want %q", got, "schema-violation")
+	}
+	if result.Tables != nil {
+		t.Errorf("expected no tables, got: %v", result.Tables)
 	}
 }

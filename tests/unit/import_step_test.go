@@ -54,18 +54,6 @@ func TestExecuteImportStep_LocalImportMissingDir(t *testing.T) {
 	assert.NotNil(t, updatedJob, "Should return updated job even on error")
 }
 
-// TestClassifyImportError_NilError tests error classification with nil error
-// This covers import.go line 170 (nil error handling)
-func TestClassifyImportError_NilError(t *testing.T) {
-	// Note: classifyImportError is not exported, so we can't test it directly
-	// However, we can test the behavior through ExecuteImportStep
-	// This test documents the expected behavior when err is nil
-
-	// The function should return ErrorTypeNonTransient for nil errors
-	// This is a defensive check that shouldn't normally occur
-	t.Skip("classifyImportError is not exported - covered by integration tests")
-}
-
 // TestExecuteImportStep_HttpImportValidationFailure tests download error handling
 // when http_import is given a source that is not a real HTTP URL. The input type
 // matches the step (so it clears the parity guard); the download itself fails.

@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -397,16 +398,23 @@ func TestPipelineImportError_StatePersistence(t *testing.T) {
 		"Error type should be persisted")
 }
 
-// TestPipelineImportError_PartialDownloadCleanup verifies partial files are cleaned up on error
+// TestPipelineImportError_PartialDownloadCleanup verifies that the import step
+// removes the partial file when the connection drops during the download.
 func TestPipelineImportError_PartialDownloadCleanup(t *testing.T) {
-	// Create server that fails mid-response
+	var requests atomic.Int32
+	// The server promises more bytes than it sends, then closes the connection.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Length", "10000")
 		w.WriteHeader(http.StatusOK)
-		// Write partial data then close connection
 		_, _ = w.Write([]byte(`{"resourceType":"Patient","id":"1"}
 {"resourceType":"Patient","id":"2"}`))
-		// Simulate connection drop by using the underlying hijacker
-		// (In real test, the connection would be forcibly closed)
+		w.(http.Flusher).Flush()
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		_ = conn.Close()
 	}))
 	defer server.Close()
 
@@ -429,13 +437,13 @@ func TestPipelineImportError_PartialDownloadCleanup(t *testing.T) {
 	logger := lib.NewLogger(lib.LogLevelInfo)
 	httpClient := services.DefaultHTTPClient()
 
-	// Note: This test would ideally simulate connection drop, but for now
-	// we test the cleanup mechanism with a different error scenario
-	job, _ := pipeline.CreateJob(models.GenerateJobID(), "http://localhost:99999/unreachable.ndjson", "", config, logger)
+	job, _ := pipeline.CreateJob(models.GenerateJobID(), server.URL+"/partial.ndjson", "", config, logger)
 	startedJob := pipeline.StartJob(job)
 	_, err := runImportStep(startedJob, logger, httpClient, false)
 
-	assert.Error(t, err)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to download", "the download must fail during the body")
+	assert.GreaterOrEqual(t, requests.Load(), int32(1), "the server must receive the request")
 
 	// Verify no partial files remain
 	importDir := services.GetJobOutputDir(jobsDir, job.JobID, models.StepName(job.CurrentStep))

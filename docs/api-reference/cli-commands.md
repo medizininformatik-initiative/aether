@@ -233,6 +233,8 @@ aether job run <config> <job-id> --step <step-name>
 - `--step` - Step to execute (required)
 - `--force` - Re-run the step even if it has already completed. Also apply the
   config file to the job (see "Configuration of the job" below)
+- `--clean` - Delete the output of the step and of all later steps before the
+  step runs (see "Output of a re-run" below)
 
 **Valid steps:** `torch`, `local_import`, `http_import`, `dimp`, `validation`, `flattening`, `send`
 
@@ -247,6 +249,42 @@ output the later steps consumed (outputs are not diffed, so this is
 conservative). The command itself re-runs only the target step; the invalidated
 downstream steps stay pending until you re-run them — either with another `job
 run --step` or by resuming the pipeline.
+
+**Output of a re-run:** The steps `dimp` and `validation` skip each input file
+that already has an output file. This lets an interrupted run continue. Thus a
+re-run that keeps the old output does not process the files again.
+
+- `--force` without `--clean` stops with an error when the step is completed
+  and the output directory of the step or of a later step is not empty. These
+  are the directories that `--clean` deletes. The error names each such
+  directory and `--clean`. This applies to all steps. Nothing changes: the command stops
+  before the preflight checks and before it applies the config file.
+- `--clean` deletes the content of the output directory of the step and of
+  every later step, then runs the step. Before the deletion, the command shows
+  the directories. It also sets the step and every later step to pending. The
+  directories stay, empty. If an output directory is a symbolic link,
+  `--clean` deletes the content of the link target.
+- When stdout is a terminal, `--clean` waits 5 seconds with a countdown after
+  it shows the directories. Press Ctrl-C in this time to stop the command
+  before it changes the job state or the files. A run without a terminal does
+  not wait.
+- `--clean` records the directories in `state.json` before it deletes. If the
+  deletion stops before it is complete, the next `job run` or
+  `pipeline continue` first deletes the content of these directories, then
+  runs the step.
+- `--clean` does not delete the files `transfer_manifest.json` and
+  `upload_manifest.json` in the job directory. Thus the `send` step does not
+  send a file again if the target already accepted a file with the same name
+  and the same content.
+- `--clean` does not imply `--force`. To run a completed step again with new
+  output, use `--force --clean`.
+- `--clean` also works on a step that is not completed. For example, it
+  deletes the partial output of a failed step.
+- `--clean` does not delete a wait directory (`<step>_wait`) of a wait step
+  after the step. If such a directory has content, the command stops, names
+  the directory and deletes nothing. Move or delete its content first.
+- Without `--clean`, `job run` on a step that is not completed and
+  `pipeline continue` keep the output and continue file by file.
 
 **Configuration of the job:** The job keeps a copy of the configuration in its
 state file `state.json`. The step and the preflight checks read this copy, not
@@ -313,6 +351,9 @@ aether job run aether.yaml abc-123-def --step local_import
 # Re-run an already-completed step, or apply a corrected config file
 # to the job and run the step with it
 aether job run aether.yaml abc-123-def --step dimp --force
+
+# Delete the output of dimp and of all later steps, then re-run dimp
+aether job run aether.yaml abc-123-def --step dimp --force --clean
 ```
 
 ### `aether job stop`

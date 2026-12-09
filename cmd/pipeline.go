@@ -477,7 +477,7 @@ func runPipelineContinue(cmd *cobra.Command, args []string) error {
 	logger := lib.NewLogger(commandLogLevel())
 	defer func() { _ = logger.Close() }()
 
-	job, done, err := loadJobToContinue(config, jobID)
+	_, done, err := loadJobToContinue(config, jobID)
 	if err != nil || done {
 		return err
 	}
@@ -489,6 +489,11 @@ func runPipelineContinue(cmd *cobra.Command, args []string) error {
 	}
 	defer releaseJobLock(lock, logger)
 
+	job, err := reloadAndFinishPendingClean(config, jobID)
+	if err != nil {
+		return err
+	}
+
 	job, lookup, done, err := preflightAndResume(config, job, logger)
 	if err != nil || done {
 		return err
@@ -499,6 +504,20 @@ func runPipelineContinue(cmd *cobra.Command, args []string) error {
 	defer installStopTriggers(config.JobsDir, jobID, stopRequested, logger)()
 
 	return runLoopAndReport(job, logger, lookup)
+}
+
+// reloadAndFinishPendingClean loads the job again with the lock held, because
+// another process can change it until the lock is held, and completes a
+// deletion that an earlier --clean run did not finish.
+func reloadAndFinishPendingClean(config *models.ProjectConfig, jobID string) (*models.PipelineJob, error) {
+	job, err := pipeline.LoadJob(config.JobsDir, jobID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load job: %w", err)
+	}
+	if err := finishPendingClean(job, config); err != nil {
+		return nil, err
+	}
+	return job, nil
 }
 
 // preflightAndResume runs the preflight of the job and then resumes its

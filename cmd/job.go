@@ -111,6 +111,13 @@ Prerequisites:
   • Prerequisite steps must be completed (e.g., import before dimp)
   • Job must exist and be in a valid state
   • An already-completed step is not re-run unless --force is passed
+  • The dimp and validation steps skip each input file that has output. With
+    --force, a completed step stops the command if the step or a later step has
+    output, unless --clean is also passed.
+  • --clean deletes the content of the output directory of the step and of all
+    later steps, sets these steps to pending, and then runs the step. It also
+    works on a step that is not completed. It does not delete wait directories (<step>_wait). If a wait
+    directory of a later wait step has content, the command stops.
   • The job keeps a copy of the configuration. If the config file differs from
     that copy, the command stops and names the keys that differ. --force
     applies the config file to the job and runs the step with it.
@@ -129,6 +136,10 @@ Examples:
   # Re-run an already-completed step, or apply a corrected config file
   # to the job and run the step with it
   aether job run aether.yaml abc123 --step dimp --force
+
+  # Delete the output of the dimp step and of all later steps, and process
+  # all input files again
+  aether job run aether.yaml abc123 --step dimp --force --clean
 
 Error Handling:
   • Transient errors (network, 5xx) are retried automatically
@@ -173,6 +184,7 @@ Examples:
 var (
 	stepFlag  string
 	forceFlag bool
+	cleanFlag bool
 )
 
 func init() {
@@ -187,6 +199,7 @@ func init() {
 		panic(fmt.Sprintf("failed to mark 'step' flag as required: %v", err))
 	}
 	jobRunCmd.Flags().BoolVar(&forceFlag, "force", false, "Re-run the step even if it has already completed, and apply the config file to the job")
+	jobRunCmd.Flags().BoolVar(&cleanFlag, "clean", false, "Delete the output of the step and of all later steps before the step runs")
 }
 
 func runJobList(cmd *cobra.Command, args []string) error {
@@ -419,23 +432,31 @@ func reportCancelledTORCHJob(out io.Writer, jobsDir string, jobID string) {
 // job between the first load and the lock.
 var acquireJobLock = services.AcquireJobLock
 
+// loadRunTarget validates the step flag, loads the config file, and checks that
+// the job exists. The lock creates the job directory, so a job ID that names no
+// job must stop before the lock.
+func loadRunTarget(cfgPath, jobID string) (models.StepName, *models.ProjectConfig, error) {
+	stepName, err := validateStepName(stepFlag)
+	if err != nil {
+		return "", nil, err
+	}
+	config, err := loadRunConfig(cfgPath, stepName)
+	if err != nil {
+		return "", nil, err
+	}
+	if _, err := pipeline.LoadJob(config.JobsDir, jobID); err != nil {
+		return "", nil, fmt.Errorf("failed to load job: %w", err)
+	}
+	return stepName, config, nil
+}
+
 func runJobRun(cmd *cobra.Command, args []string) error {
 	cfgPath := args[0]
 	jobID := args[1]
 
-	stepName, err := validateStepName(stepFlag)
+	stepName, config, err := loadRunTarget(cfgPath, jobID)
 	if err != nil {
 		return err
-	}
-
-	config, err := loadRunConfig(cfgPath, stepName)
-	if err != nil {
-		return err
-	}
-	// The lock creates the job directory, so a job ID that names no job must
-	// stop before the lock.
-	if _, err := pipeline.LoadJob(config.JobsDir, jobID); err != nil {
-		return fmt.Errorf("failed to load job: %w", err)
 	}
 
 	logger := lib.NewLogger(commandLogLevel())
@@ -454,6 +475,9 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := finishPendingClean(job, config); err != nil {
+		return err
+	}
 	if err := refuseBlockedRun(cmd.OutOrStdout(), config, job, stepName); err != nil {
 		return err
 	}
@@ -467,7 +491,7 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 
 	// Execute the step (with lock held). executeStepManually already contextualizes
 	// every error path, so return it as-is rather than double-wrapping.
-	if err := executeStepManually(job, stepName, config, logger, forceFlag, lookup); err != nil {
+	if err := executeStepManually(job, stepName, config, logger, forceFlag, cleanFlag, lookup); err != nil {
 		return err
 	}
 
@@ -477,9 +501,18 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 }
 
 // refuseBlockedRun stops a run of a completed step and a run with a config file
-// that differs from the job, unless --force is set.
+// that differs from the job, unless --force is set. It also stops a forced re-run
+// that would skip its input files because the output exists (see
+// refuseUncleanedRerun), and a --clean run that a wait directory with content
+// blocks.
 func refuseBlockedRun(out io.Writer, config *models.ProjectConfig, job *models.PipelineJob, stepName models.StepName) error {
 	if err := refuseCompletedStep(*job, stepName, forceFlag); err != nil {
+		return err
+	}
+	if err := refuseUncleanedRerun(config, job, stepName, cleanFlag); err != nil {
+		return err
+	}
+	if err := refuseCleanThroughWaitDirs(config, job, stepName, cleanFlag); err != nil {
 		return err
 	}
 	return refuseUnforcedConfigChange(out, config, job, forceFlag)
@@ -668,9 +701,14 @@ func refuseCompletedStep(job models.PipelineJob, stepName models.StepName, force
 // executeStepManually runs a single pipeline step through the shared RunStep seam —
 // the same lifecycle the automatic RunLoop uses — keeping job status derived from its
 // steps (see DeriveJobStatus) and recording job-level failure on error.
-func executeStepManually(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, logger *lib.Logger, force bool, lookup *services.LookupFile) error {
+func executeStepManually(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, logger *lib.Logger, force bool, clean bool, lookup *services.LookupFile) error {
 	if err := resetCompletedStep(job, stepName, config, force); err != nil {
 		return err
+	}
+	if clean {
+		if err := cleanStepOutput(job, stepName, config); err != nil {
+			return err
+		}
 	}
 
 	ctx, err := newManualStepContext(job, stepName, config, logger, lookup)
@@ -715,7 +753,7 @@ func resetCompletedStep(job *models.PipelineJob, stepName models.StepName, confi
 func newManualStepContext(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, logger *lib.Logger, lookup *services.LookupFile) (*pipeline.StepContext, error) {
 	ctx := &pipeline.StepContext{
 		Job:          job,
-		Layout:       services.NewJobLayout(config.JobsDir, job.JobID, job.Config.Pipeline.EnabledSteps),
+		Layout:       jobLayout(config, job),
 		Logger:       logger,
 		ShowProgress: true,
 		Lookup:       lookup,

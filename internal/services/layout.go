@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/medizininformatik-initiative/aether/internal/models"
 )
@@ -59,6 +60,49 @@ func (l JobLayout) OutputDir(step models.StepName) string {
 		return filepath.Join(l.JobDir(), name)
 	}
 	return l.JobDir()
+}
+
+// OutputDirsFrom returns the output directory of step and of every later enabled
+// step that owns one. Each directory appears once. A step that is not enabled
+// gives nil.
+func (l JobLayout) OutputDirsFrom(step models.StepName) []string {
+	start := l.stepIndex(step)
+	if start < 0 {
+		return nil
+	}
+	var dirs []string
+	for _, s := range l.enabledSteps[start:] {
+		if _, owns := stepDirNames[s]; !owns {
+			continue
+		}
+		if dir := l.OutputDir(s); !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// WaitDirsAfter returns the wait directories of the wait steps after step.
+func (l JobLayout) WaitDirsAfter(step models.StepName) []string {
+	start := l.stepIndex(step)
+	if start < 0 {
+		return nil
+	}
+	var dirs []string
+	for i := start + 1; i < len(l.enabledSteps); i++ {
+		if l.enabledSteps[i] != models.StepWait {
+			continue
+		}
+		if dir, err := l.WaitDir(i); err == nil {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// stepIndex returns the position of step in the enabled steps, or -1.
+func (l JobLayout) stepIndex(step models.StepName) int {
+	return slices.Index(l.enabledSteps, step)
 }
 
 // FailedRequestsDir returns the directory the send step writes rejected request

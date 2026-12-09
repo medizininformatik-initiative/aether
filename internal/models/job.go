@@ -22,6 +22,7 @@ type PipelineJob struct {
 	TotalBytes          int64          `json:"total_bytes"`                      // Total data volume in bytes
 	ErrorMessage        string         `json:"error_message,omitempty"`          // Last error if failed
 	StartFlags          *StartFlags    `json:"start_flags,omitempty"`            // Start flag values; nil for a job that has no record of them
+	PendingCleanDirs    []string       `json:"pending_clean_dirs,omitempty"`     // Output directories that --clean must still empty; the next run empties them before a step runs
 }
 
 // StartFlags records the values of the start flags that write into the

@@ -68,8 +68,9 @@ reporting, refactors config loading to be struct-driven, and pulls in TORCH
 
 - `ci.yaml` triggers on `push: tags: ["v*.*.*"]`; the `release` job runs only `if startsWith(github.ref, 'refs/tags/')` and `needs` the test/lint/scan jobs.
 - `_release.yaml` jobs: `build` → (`sign`, `sbom`, `attestation`) → `publish`. `publish` uses
-  `softprops/action-gh-release` with `generate_release_notes: true`, `draft: false`,
+  `softprops/action-gh-release` with `generate_release_notes: true`, `draft: true`,
   `prerelease` true for alpha/beta/rc tags.
 - If `publish` succeeded but you need to re-edit notes, just re-run step 6 — `gh release edit` is idempotent.
-- If the tag was pushed to the wrong commit: delete remote+local tag
-  (`git push origin :refs/tags/vX.Y.Z` and `git tag -d vX.Y.Z`), re-tag, re-push.
+- If the tag is on the wrong commit: delete the draft and the remote tag
+  (`gh release delete vX.Y.Z --yes --cleanup-tag`), then the local tag (`git tag -d vX.Y.Z`).
+  Do not tag vX.Y.Z again. Tag the correct commit with the next patch version.

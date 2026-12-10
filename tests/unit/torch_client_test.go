@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1641,6 +1642,28 @@ func TestTORCHClient_DownloadFile_HttpDoError(t *testing.T) {
 
 // TestTORCHClient_DownloadFile_PartialContent verifies error handling when response body is truncated
 // (covers lines 385-400 in torch_client.go - copy and close error paths)
+func TestTORCHClient_DownloadFile_TruncatedBodyIsNetworkError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n{\"resourceType\":\"Pat")
+		_ = buf.Flush()
+	}))
+	defer server.Close()
+
+	logger := lib.NewLogger(lib.LogLevelError)
+	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, logger)
+	client := services.NewTORCHClient(models.TORCHConfig{BaseURL: server.URL}, httpClient, logger)
+
+	_, err := client.DownloadExtractionFiles([]string{server.URL + "/output/batch.ndjson"}, t.TempDir(), false, false, "")
+
+	require.Error(t, err)
+	assert.True(t, lib.IsNetworkError(err), "a truncated TORCH download is transient: %v", err)
+}
+
 func TestTORCHClient_DownloadFile_PartialContent(t *testing.T) {
 	// Create server that sends Content-Length but closes before sending full body
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2461,11 +2484,22 @@ func TestTORCHClient_SubmitExtraction_FailsAfterRequestTimeoutWithoutRetry(t *te
 	_, err := client.SubmitExtractionWithContent([]byte(`{"cohortDefinition":{}}`))
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "deadline exceeded")
+	// net/http reports the request context and the client timeout in either wording.
+	assert.Regexp(t, "deadline exceeded|Client.Timeout exceeded", err.Error())
 	assert.Equal(t, int32(1), atomic.LoadInt32(calls))
 }
 
 func TestTORCHConfig_EffectiveRequestTimeout(t *testing.T) {
 	assert.Equal(t, 60*time.Second, (&models.TORCHConfig{}).EffectiveRequestTimeout(), "unset")
 	assert.Equal(t, 90*time.Second, (&models.TORCHConfig{RequestTimeout: 90 * time.Second}).EffectiveRequestTimeout())
+}
+
+func TestErrExtractionTimeout_IsRetryable(t *testing.T) {
+	err := fmt.Errorf("TORCH extraction failed: %w", services.ErrExtractionTimeout)
+
+	var retryable interface{ IsRetryable() bool }
+	require.ErrorAs(t, err, &retryable)
+	assert.True(t, retryable.IsRetryable())
+	assert.ErrorIs(t, err, services.ErrExtractionTimeout)
+	assert.Equal(t, "TORCH extraction timeout exceeded", services.ErrExtractionTimeout.Error())
 }

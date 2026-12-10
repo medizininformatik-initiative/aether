@@ -70,15 +70,10 @@ func NewFlattenerClient(config models.FlatteningConfig, retryConfig models.Retry
 		retryConfig.MaxAttempts = config.MaxAttempts
 	}
 
-	client := &http.Client{Timeout: config.Timeout}
-	if transport != nil {
-		client.Transport = transport
-	}
-
 	return &FlattenerClient{
 		baseURL: config.ServiceURL,
 		httpClient: &HTTPClient{
-			client:         client,
+			client:         newMarkedClient(config.Timeout, transport),
 			retryConfig:    lib.NewRetryConfigFromModel(retryConfig),
 			logger:         logger,
 			noTimeoutRetry: true,
@@ -287,7 +282,7 @@ func (c *FlattenerClient) decodeNDJSONRows(body io.Reader, columns []string, siz
 			if errors.Is(err, io.EOF) {
 				break
 			}
-			return nil, fmt.Errorf("failed to parse NDJSON from flattener (row %d): %w", len(rows)+1, err)
+			return nil, fmt.Errorf("failed to parse NDJSON from flattener (row %d): %w", len(rows)+1, markTruncatedBody(err))
 		}
 
 		row := make([]string, len(columns))

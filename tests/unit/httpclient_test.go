@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -350,4 +351,121 @@ func TestProgressReader_SkipsCallbackForEmptyRead(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "abc", string(data))
 	assert.Equal(t, []int64{3}, reported, "the read at EOF returns no bytes and must not report progress")
+}
+
+func TestHTTPClient_Download_TruncatedBodyIsNetworkError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial")
+		_ = buf.Flush()
+	}))
+	defer server.Close()
+
+	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, lib.DefaultLogger)
+
+	var sink strings.Builder
+	_, err := httpClient.Download(server.URL, &sink)
+
+	require.Error(t, err)
+	assert.True(t, lib.IsNetworkError(err), "a truncated HTTP body is transient: %v", err)
+	assert.Equal(t, "partial", sink.String())
+}
+
+func TestHTTPClient_DoFHIRJSON_StatusErrorBodyIsCapped(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(strings.Repeat("x", 1<<20)))
+	}))
+	defer server.Close()
+
+	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, lib.DefaultLogger)
+
+	err := httpClient.DoFHIRJSON(services.FHIRRequest{Method: http.MethodPost, URL: server.URL, Service: "DIMP"}, nil)
+
+	var svcErr *services.ServiceError
+	require.ErrorAs(t, err, &svcErr)
+	assert.Equal(t, strings.Repeat("x", 64<<10)+"\n[truncated after 65536 bytes]", svcErr.Body)
+}
+
+func TestHTTPClient_DoFHIRJSON_ConnectionClosedInBodyIsNetworkError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/fhir+json\r\nConnection: close\r\n\r\n{\"resourceType\":\"Pat")
+		_ = buf.Flush()
+	}))
+	defer server.Close()
+
+	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, lib.DefaultLogger)
+
+	var out map[string]any
+	err := httpClient.DoFHIRJSON(services.FHIRRequest{Method: http.MethodPost, URL: server.URL, Service: "DIMP"}, &out)
+
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	assert.True(t, lib.IsNetworkError(err))
+}
+
+func TestHTTPClient_Download_StatusErrorKeepsNoBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte("<html>not here</html>"))
+	}))
+	defer server.Close()
+
+	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, lib.DefaultLogger)
+
+	_, err := httpClient.Download(server.URL, io.Discard)
+
+	var svcErr *services.ServiceError
+	require.ErrorAs(t, err, &svcErr)
+	assert.Empty(t, svcErr.Body)
+	assert.NotContains(t, err.Error(), "not here")
+}
+
+func TestHTTPClient_Download_StatusErrorIsClassified(t *testing.T) {
+	tests := []struct {
+		status    int
+		retryable bool
+	}{
+		{http.StatusServiceUnavailable, true},
+		{http.StatusTooManyRequests, true},
+		{http.StatusRequestTimeout, true},
+		{http.StatusNotFound, false},
+		{http.StatusForbidden, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(http.StatusText(tt.status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+			}))
+			defer server.Close()
+
+			httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, lib.DefaultLogger)
+
+			for name, download := range map[string]func(io.Writer) (int64, error){
+				"Download": func(w io.Writer) (int64, error) { return httpClient.Download(server.URL, w) },
+				"DownloadWithProgress": func(w io.Writer) (int64, error) {
+					return httpClient.DownloadWithProgress(server.URL, w, nil)
+				},
+			} {
+				t.Run(name, func(t *testing.T) {
+					_, err := download(io.Discard)
+
+					var svcErr *services.ServiceError
+					require.ErrorAs(t, err, &svcErr)
+					assert.Equal(t, tt.status, svcErr.StatusCode)
+					assert.Equal(t, tt.retryable, svcErr.IsRetryable())
+					assert.Contains(t, err.Error(), strconv.Itoa(tt.status))
+				})
+			}
+		})
+	}
 }

@@ -28,14 +28,6 @@ func (f *fakeStep) Run(_ *StepContext) (StepResult, error) {
 	return f.result, f.err
 }
 
-// classifyingFakeStep additionally implements the optional ClassifyError hook.
-type classifyingFakeStep struct {
-	fakeStep
-	errType models.ErrorType
-}
-
-func (c *classifyingFakeStep) ClassifyError(error) models.ErrorType { return c.errType }
-
 func runStepTestJob(name models.StepName) *models.PipelineJob {
 	return &models.PipelineJob{
 		JobID:  "runstep-test",
@@ -164,20 +156,4 @@ func TestRunStep_LogsStepStart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, buf.String(), "Step started")
 	assert.Contains(t, buf.String(), string(models.StepDIMP))
-}
-
-func TestRunStep_UsesClassifyErrorHook(t *testing.T) {
-	step := &classifyingFakeStep{
-		fakeStep: fakeStep{name: models.StepDIMP, err: errors.New("plain")},
-		errType:  models.ErrorTypeTransient,
-	}
-	job := runStepTestJob(models.StepDIMP)
-
-	err := runStep(step, runStepTestContext(job))
-
-	require.Error(t, err)
-	s, _ := models.GetStepByName(*job, models.StepDIMP)
-	require.NotNil(t, s.LastError)
-	// The default classifier would call a plain error non_transient; the hook overrides it.
-	assert.Equal(t, models.ErrorTypeTransient, s.LastError.Type)
 }

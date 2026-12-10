@@ -294,13 +294,17 @@ Each downloaded file yields a `models.FHIRDataFile` with size, resource
 
 ### 7. Error classification
 
-`classifyImportError` decides whether a failure is transient (pipeline may retry
-/ pause and resume) or terminal:
+The import step uses the same classification as every other step. It decides
+whether a failure is transient (pipeline may retry / pause and resume) or
+terminal:
 
-- It unwraps a `*services.TORCHError` (via `errors.As`, so wrapped
-  submit/poll/download errors are caught) and returns its `ErrorType`.
-- For `torch`/`http` import steps, a bare network error is transient.
-- Everything else defaults to non-transient.
+- If an error in the chain has an `IsRetryable()` method, such as
+  `*services.TORCHError`, that method decides. `errors.As` finds it also
+  when submit, poll or download wrap it.
+- Otherwise `lib.IsNetworkError` decides by error type, never by error text.
+  A refused or reset connection, a timeout, and an HTTP body that ends early
+  are transient. A local file that ends early is not.
+- Everything else is non-transient.
 
 `TORCHError` carries `Operation` (`submit`/`poll`/`download`), `StatusCode`,
 `Message`, and `ErrorType`; `IsRetryable()` is true only for

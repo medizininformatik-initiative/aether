@@ -33,15 +33,6 @@ func (f *seamFakeStep) Run(_ *pipeline.StepContext) (pipeline.StepResult, error)
 	return f.result, f.err
 }
 
-// seamClassifyingStep additionally implements the optional ClassifyError hook so
-// runStep's classifier override branch is exercised.
-type seamClassifyingStep struct {
-	seamFakeStep
-	errType models.ErrorType
-}
-
-func (c *seamClassifyingStep) ClassifyError(error) models.ErrorType { return c.errType }
-
 // seamLoopJob builds a persisted [local_import, dimp] job positioned at its first
 // step and registers the given fake steps for the duration of the test.
 func seamLoopJob(t *testing.T, fakes map[models.StepName]pipeline.Step) *models.PipelineJob {
@@ -145,41 +136,18 @@ func TestRunLoop_UnknownStepErrors(t *testing.T) {
 	assert.Equal(t, models.JobStatusInProgress, final.Status)
 }
 
-func TestRunLoop_UsesClassifyErrorHook(t *testing.T) {
-	imp := &seamClassifyingStep{
-		seamFakeStep: seamFakeStep{name: models.StepLocalImport, err: errors.New("plain")},
-		errType:      models.ErrorTypeTransient,
-	}
-	dimp := &seamFakeStep{name: models.StepDIMP}
-	job := seamLoopJob(t, map[models.StepName]pipeline.Step{
-		models.StepLocalImport: imp,
-		models.StepDIMP:        dimp,
-	})
-
-	final, err := pipeline.RunLoop(job, seamLogger(), pipeline.RunOptions{})
-
-	require.Error(t, err)
-	assert.Equal(t, models.JobStatusFailed, final.Status)
-	s, _ := models.GetStepByName(*final, models.StepLocalImport)
-	require.NotNil(t, s.LastError)
-	// The default classifier calls a plain error non-transient; the hook overrides it.
-	assert.Equal(t, models.ErrorTypeTransient, s.LastError.Type)
-}
-
 func TestRunLoop_StepFailedLogReportsRetryable(t *testing.T) {
 	cases := []struct {
-		errType models.ErrorType
-		want    string
+		name string
+		err  error
+		want string
 	}{
-		{models.ErrorTypeTransient, "retryable true"},
-		{models.ErrorTypeNonTransient, "retryable false"},
+		{"transient", &services.ServiceError{Service: "test", StatusCode: 503, ErrorType: models.ErrorTypeTransient}, "retryable true"},
+		{"non-transient", errors.New("boom"), "retryable false"},
 	}
 	for _, tc := range cases {
-		t.Run(string(tc.errType), func(t *testing.T) {
-			imp := &seamClassifyingStep{
-				seamFakeStep: seamFakeStep{name: models.StepLocalImport, err: errors.New("boom")},
-				errType:      tc.errType,
-			}
+		t.Run(tc.name, func(t *testing.T) {
+			imp := &seamFakeStep{name: models.StepLocalImport, err: tc.err}
 			job := seamLoopJob(t, map[models.StepName]pipeline.Step{models.StepLocalImport: imp})
 			var logs bytes.Buffer
 

@@ -62,16 +62,29 @@ func serviceHint(service string, statusCode int) string {
 	return ""
 }
 
+// maxErrorBodyBytes limits how much of an error response body is kept, because
+// a server that aether does not control can send an error body of any size.
+const maxErrorBodyBytes = 64 << 10
+
 // classifyHTTPResponse reads an error response body and builds the single
 // classified ServiceError. This is the one HTTP-status error-classification
 // block shared by every FHIR-JSON client.
 func classifyHTTPResponse(service string, resp *http.Response) *ServiceError {
-	bodyBytes, _ := io.ReadAll(resp.Body)
 	return &ServiceError{
 		Service:    service,
 		StatusCode: resp.StatusCode,
 		Status:     resp.Status,
 		ErrorType:  lib.ClassifyHTTPError(resp.StatusCode),
-		Body:       string(bodyBytes),
+		Body:       readErrorBody(resp.Body),
 	}
+}
+
+// readErrorBody reads one byte more than maxErrorBodyBytes to know if the
+// body is longer than the limit.
+func readErrorBody(body io.Reader) string {
+	bodyBytes, _ := io.ReadAll(io.LimitReader(body, maxErrorBodyBytes+1))
+	if len(bodyBytes) <= maxErrorBodyBytes {
+		return string(bodyBytes)
+	}
+	return fmt.Sprintf("%s\n[truncated after %d bytes]", bodyBytes[:maxErrorBodyBytes], maxErrorBodyBytes)
 }

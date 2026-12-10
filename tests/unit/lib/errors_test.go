@@ -1,9 +1,12 @@
 package lib
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -241,7 +244,7 @@ func TestClassifyError_AlreadyAetherError(t *testing.T) {
 }
 
 func TestClassifyError_NetworkError(t *testing.T) {
-	networkErr := errors.New("dial tcp: connection refused")
+	networkErr := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
 
 	result := lib.ClassifyError(networkErr)
 
@@ -305,7 +308,7 @@ func TestWrapError(t *testing.T) {
 
 func TestWrapError_NetworkCause(t *testing.T) {
 	// Network errors should be marked retryable
-	networkCause := errors.New("connection timeout")
+	networkCause := fmt.Errorf("request failed: %w", context.DeadlineExceeded)
 
 	err := lib.WrapError(lib.CategoryService, "Service failed", networkCause)
 

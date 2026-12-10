@@ -121,7 +121,13 @@ func (e *TORCHError) IsRetryable() bool {
 }
 
 // ErrExtractionTimeout is returned when extraction polling exceeds configured timeout
-var ErrExtractionTimeout = fmt.Errorf("TORCH extraction timeout exceeded")
+var ErrExtractionTimeout error = &retryableError{msg: "TORCH extraction timeout exceeded"}
+
+type retryableError struct{ msg string }
+
+func (e *retryableError) Error() string { return e.msg }
+
+func (e *retryableError) IsRetryable() bool { return true }
 
 // ErrHandleDead is returned from polling when the status endpoint reports the
 // job handle no longer exists (404 Not Found or 410 Gone). The caller should
@@ -579,7 +585,7 @@ func (c *TORCHClient) DownloadExtractionFiles(fileURLs []string, destinationDir 
 // errDownloadStalled marks a download aborted because no bytes arrived within
 // the stall window, so the failure can be reported clearly rather than as a
 // generic "context canceled".
-var errDownloadStalled = errors.New("download stalled: no data received within stall timeout")
+var errDownloadStalled error = &retryableError{msg: "download stalled: no data received within stall timeout"}
 
 // stallGuardReader arms an inactivity watchdog before each read of the wrapped
 // body. A read that blocks longer than the stall window lets the watchdog fire

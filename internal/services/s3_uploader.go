@@ -3,16 +3,17 @@ package services
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
@@ -176,36 +177,49 @@ func (e *S3Error) IsRetryable() bool {
 	return e.ErrorType == models.ErrorTypeTransient
 }
 
-// classifyS3Error wraps an S3 SDK error into a classified S3Error.
+var transientS3ErrorCodes = map[string]bool{
+	"SlowDown":             true,
+	"ServiceUnavailable":   true,
+	"InternalError":        true,
+	"RequestTimeout":       true,
+	"RequestTimeTooSkewed": true,
+	"TooManyRequests":      true,
+	"Throttling":           true,
+	"ThrottlingException":  true,
+}
+
 func classifyS3Error(err error) *S3Error {
-	msg := err.Error()
 	errType := models.ErrorTypeNonTransient
-
-	// Transient error patterns from AWS
-	transientPatterns := []string{
-		"SlowDown",
-		"ServiceUnavailable",
-		"InternalError",
-		"RequestTimeout",
-		"RequestTimeTooSkewed",
-		"connection reset",
-		"connection refused",
-		"timeout",
-		"TooManyRequests",
-	}
-
-	lowerMsg := strings.ToLower(msg)
-	for _, pattern := range transientPatterns {
-		if strings.Contains(lowerMsg, strings.ToLower(pattern)) {
-			errType = models.ErrorTypeTransient
-			break
-		}
+	if isTransientS3Error(err) {
+		errType = models.ErrorTypeTransient
 	}
 
 	return &S3Error{
-		Message:   msg,
+		Message:   err.Error(),
 		ErrorType: errType,
 	}
+}
+
+func isTransientS3Error(err error) bool {
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) && transientS3ErrorCodes[apiErr.ErrorCode()] {
+		return true
+	}
+
+	var statusErr interface{ HTTPStatusCode() int }
+	if errors.As(err, &statusErr) && isTransientS3Status(statusErr.HTTPStatusCode()) {
+		return true
+	}
+
+	return lib.IsNetworkError(err)
+}
+
+// isTransientS3Status excludes 501 and 505: the endpoint does not support the
+// request, so a repeat gets the same answer.
+func isTransientS3Status(status int) bool {
+	return status != http.StatusNotImplemented &&
+		status != http.StatusHTTPVersionNotSupported &&
+		models.IsTransientHTTPStatus(status)
 }
 
 // ClassifyS3ErrorForTesting exposes classifyS3Error for unit tests.

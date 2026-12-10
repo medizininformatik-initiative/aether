@@ -1,6 +1,8 @@
 package integration
 
 import (
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -449,4 +451,85 @@ func TestPipelineImportError_PartialDownloadCleanup(t *testing.T) {
 	importDir := services.GetJobOutputDir(jobsDir, job.JobID, models.StepName(job.CurrentStep))
 	files, _ := filepath.Glob(filepath.Join(importDir, "*.ndjson"))
 	assert.Empty(t, files, "No partial files should remain after failed download")
+}
+
+// A local file that ends early, or has a message with words like "timeout",
+// is not a network failure: retrying the same file gives the same error.
+func TestPipelineImportError_LocalFileErrorsAreNonTransient(t *testing.T) {
+	tests := []struct {
+		name     string
+		fileName string
+	}{
+		{name: "truncated compressed file", fileName: "Patient.ndjson.zst"},
+		{name: "file name contains network words", fileName: "timeout-eof-connection-reset.ndjson.zst"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tempDir := t.TempDir()
+			sourceDir := filepath.Join(tempDir, "source")
+			require.NoError(t, os.MkdirAll(sourceDir, 0o755))
+
+			path := filepath.Join(sourceDir, tt.fileName)
+			writer, err := lib.CreateCompressedFileWriter(path, "default")
+			require.NoError(t, err)
+			for i := 0; i < 2000; i++ {
+				_, err = fmt.Fprintf(writer, "{\"resourceType\":\"Patient\",\"id\":\"%d\",\"note\":\"%d\"}\n", i, i*7919)
+				require.NoError(t, err)
+			}
+			require.NoError(t, writer.Close())
+			info, err := os.Stat(path)
+			require.NoError(t, err)
+			require.NoError(t, os.Truncate(path, info.Size()/2))
+
+			config := models.ProjectConfig{
+				JobsDir:  filepath.Join(tempDir, "jobs"),
+				Pipeline: models.PipelineConfig{EnabledSteps: []models.StepName{models.StepLocalImport}},
+			}
+			logger := lib.NewLogger(lib.LogLevelError)
+			job, err := pipeline.CreateJob(models.GenerateJobID(), sourceDir, "", config, logger)
+			require.NoError(t, err)
+
+			importedJob, err := runImportStep(pipeline.StartJob(job), logger, services.DefaultHTTPClient(), false)
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.fileName, "the error message names the file")
+			assert.ErrorIs(t, err, io.ErrUnexpectedEOF, "the cause is a bare end of stream, not a network error")
+			importStep, _ := models.GetStepByName(*importedJob, models.StepName(importedJob.CurrentStep))
+			assert.Equal(t, models.StepStatusFailed, importStep.Status)
+			require.NotNil(t, importStep.LastError)
+			assert.Equal(t, models.ErrorTypeNonTransient, importStep.LastError.Type)
+		})
+	}
+}
+
+// A body that ends early means the connection broke; a later try can succeed.
+func TestPipelineImportError_TruncatedHTTPBodyIsTransient(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, buf, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n{\"resourceType\":\"Pat")
+		_ = buf.Flush()
+	}))
+	defer server.Close()
+
+	tempDir := t.TempDir()
+	config := models.ProjectConfig{
+		JobsDir:  filepath.Join(tempDir, "jobs"),
+		Pipeline: models.PipelineConfig{EnabledSteps: []models.StepName{models.StepHttpImport}},
+	}
+	logger := lib.NewLogger(lib.LogLevelError)
+	httpClient := services.NewHTTPClient(2*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, logger)
+	job, err := pipeline.CreateJob(models.GenerateJobID(), server.URL+"/Patient.ndjson", "", config, logger)
+	require.NoError(t, err)
+
+	importedJob, err := runImportStep(pipeline.StartJob(job), logger, httpClient, false)
+
+	require.Error(t, err)
+	importStep, _ := models.GetStepByName(*importedJob, models.StepName(importedJob.CurrentStep))
+	require.NotNil(t, importStep.LastError)
+	assert.Equal(t, models.ErrorTypeTransient, importStep.LastError.Type)
 }

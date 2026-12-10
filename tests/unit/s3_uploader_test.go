@@ -3,13 +3,18 @@ package unit
 import (
 	"context"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
+	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -30,45 +35,82 @@ func writeTLSServerCertPEM(t *testing.T, server *httptest.Server) string {
 	return path
 }
 
+func apiError(code, message string) error {
+	return &smithy.GenericAPIError{Code: code, Message: message}
+}
+
+func responseError(status int, cause error) error {
+	return &smithyhttp.ResponseError{
+		Response: &smithyhttp.Response{Response: &http.Response{StatusCode: status}},
+		Err:      cause,
+	}
+}
+
 func TestS3Error_Classification_Transient(t *testing.T) {
-	transientMessages := []string{
-		"SlowDown: Rate exceeded",
-		"ServiceUnavailable: Service is temporarily unavailable",
-		"InternalError: We encountered an internal error",
-		"RequestTimeout: Your socket connection was not read from",
-		"connection reset by peer",
-		"connection refused",
-		"timeout awaiting response headers",
-		"TooManyRequests: rate limit exceeded",
+	refused := refusedConnectionError(t)
+
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{"SlowDown", apiError("SlowDown", "Rate exceeded")},
+		{"ServiceUnavailable", apiError("ServiceUnavailable", "Service is temporarily unavailable")},
+		{"InternalError", apiError("InternalError", "We encountered an internal error")},
+		{"RequestTimeout", apiError("RequestTimeout", "Your socket connection was not read from")},
+		{"RequestTimeTooSkewed", apiError("RequestTimeTooSkewed", "clock skew")},
+		{"TooManyRequests", apiError("TooManyRequests", "rate limit exceeded")},
+		{"Throttling", apiError("Throttling", "slow down")},
+		{"ThrottlingException", apiError("ThrottlingException", "slow down")},
+		{"wrapped API error", fmt.Errorf("operation error S3: PutObject: %w", apiError("SlowDown", "Rate exceeded"))},
+		{"HTTP 503 without error code", responseError(http.StatusServiceUnavailable, errors.New("bad gateway body"))},
+		{"HTTP 429 without error code", responseError(http.StatusTooManyRequests, errors.New("slow"))},
+		{"refused connection", fmt.Errorf("send request failed: %w", refused)},
+		{"connection reset", fmt.Errorf("send request failed: %w", &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET})},
 	}
 
-	for _, msg := range transientMessages {
-		t.Run(msg, func(t *testing.T) {
-			err := services.ClassifyS3ErrorForTesting(fmt.Errorf("%s", msg))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := services.ClassifyS3ErrorForTesting(tt.err)
 			require.NotNil(t, err)
-			assert.Equal(t, models.ErrorTypeTransient, err.ErrorType,
-				"expected transient for: %s", msg)
+			assert.Equal(t, models.ErrorTypeTransient, err.ErrorType)
 			assert.True(t, err.IsRetryable())
+			assert.Equal(t, tt.err.Error(), err.Message)
 		})
 	}
 }
 
 func TestS3Error_Classification_NonTransient(t *testing.T) {
-	nonTransientMessages := []string{
-		"NoSuchBucket: The specified bucket does not exist",
-		"AccessDenied: Access Denied",
-		"InvalidBucketName: The specified bucket is not valid",
-		"NoSuchKey: The specified key does not exist",
-		"MalformedXML: The XML you provided was not well-formed",
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{"NoSuchBucket", apiError("NoSuchBucket", "The specified bucket does not exist")},
+		{"AccessDenied", apiError("AccessDenied", "Access Denied")},
+		{"InvalidBucketName", apiError("InvalidBucketName", "The specified bucket is not valid")},
+		{"NoSuchKey", apiError("NoSuchKey", "The specified key does not exist")},
+		{"MalformedXML", apiError("MalformedXML", "The XML you provided was not well-formed")},
+		{"HTTP 403", responseError(http.StatusForbidden, apiError("AccessDenied", "Access Denied"))},
+		{"HTTP 501", responseError(http.StatusNotImplemented, apiError("NotImplemented", "A header you provided implies functionality that is not implemented"))},
+		{"HTTP 505", responseError(http.StatusHTTPVersionNotSupported, errors.New("version not supported"))},
+		{"plain error", errors.New("something broke")},
+		{"error text names network words", errors.New("timeout connection refused connection reset EOF")},
+		{
+			"key name contains network words",
+			apiError("NoSuchKey", "The specified key does not exist: timeout/eof.ndjson"),
+		},
+		{
+			"HTTP 404 with key name containing network words",
+			responseError(http.StatusNotFound, apiError("NoSuchKey", "key connection-reset/timeout.ndjson")),
+		},
 	}
 
-	for _, msg := range nonTransientMessages {
-		t.Run(msg, func(t *testing.T) {
-			err := services.ClassifyS3ErrorForTesting(fmt.Errorf("%s", msg))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := services.ClassifyS3ErrorForTesting(tt.err)
 			require.NotNil(t, err)
-			assert.Equal(t, models.ErrorTypeNonTransient, err.ErrorType,
-				"expected non-transient for: %s", msg)
+			assert.Equal(t, models.ErrorTypeNonTransient, err.ErrorType)
 			assert.False(t, err.IsRetryable())
+			assert.Equal(t, tt.err.Error(), err.Message)
 		})
 	}
 }
@@ -513,4 +555,19 @@ func TestAWSS3Uploader_CACertPath_NotFound(t *testing.T) {
 	_, err := services.NewAWSS3Uploader(tlsS3Config("http://localhost:1"), models.AuthConfig{}, tlsConfig, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to build TLS transport")
+}
+
+func refusedConnectionError(t *testing.T) error {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := l.Addr().String()
+	require.NoError(t, l.Close())
+
+	resp, err := http.Get("http://" + addr)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	require.Error(t, err)
+	return err
 }

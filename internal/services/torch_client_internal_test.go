@@ -35,7 +35,9 @@ func TestNewDownloadClient_BoundsConnectAndHandshake(t *testing.T) {
 			dl := shared.newDownloadClient(60)
 
 			assert.Zero(t, dl.Timeout, "download client must not carry a whole-request deadline")
-			transport, ok := dl.Transport.(*http.Transport)
+			marker, ok := dl.Transport.(*bodyErrorTransport)
+			require.True(t, ok)
+			transport, ok := marker.base.(*http.Transport)
 			require.True(t, ok)
 			assert.NotNil(t, transport.DialContext, "connect phase must be bounded")
 			assert.Positive(t, transport.TLSHandshakeTimeout, "TLS handshake must be bounded")
@@ -112,6 +114,9 @@ func TestDownloadFile_MidBodyStallAborts(t *testing.T) {
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errDownloadStalled, "abort must carry the stall-specific cause, not a generic context error")
+	var retryable interface{ IsRetryable() bool }
+	require.ErrorAs(t, err, &retryable)
+	assert.True(t, retryable.IsRetryable(), "a later attempt can overcome a stalled download")
 	assert.NoFileExists(t, destPath, "partial output file must be cleaned up after a stalled download")
 	assert.Equal(t, int32(1), hits.Load(), "a stalled download must not be retried")
 	assert.Less(t, elapsed, 2*time.Second, "stall detection must stay well under the whole-request timeout")

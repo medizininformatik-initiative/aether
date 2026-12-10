@@ -30,19 +30,14 @@ type HTTPClient struct {
 // NewHTTPClient creates an HTTP client with timeout, retry, and TLS configuration.
 // If tlsConfig specifies a custom CA or InsecureSkipVerify, a custom transport is built.
 func NewHTTPClient(timeout time.Duration, retryConfig models.RetryConfig, tlsConfig models.TLSConfig, logger *lib.Logger) *HTTPClient {
-	client := &http.Client{
-		Timeout: timeout,
-	}
-
 	transport, err := BuildTLSTransport(tlsConfig, logger)
 	if err != nil {
 		logger.Warn("Failed to build TLS transport, using defaults", "error", err)
-	} else if transport != nil {
-		client.Transport = transport
+		transport = nil
 	}
 
 	return &HTTPClient{
-		client:      client,
+		client:      newMarkedClient(timeout, transport),
 		retryConfig: lib.NewRetryConfigFromModel(retryConfig),
 		logger:      logger,
 	}
@@ -80,17 +75,51 @@ func (c *HTTPClient) withTimeout(timeout time.Duration) *HTTPClient {
 // ResponseHeaderTimeout. Body-phase stall detection is the caller's job, since
 // no transport setting bounds an in-flight body read.
 func (c *HTTPClient) newDownloadClient(stallTimeout time.Duration) *http.Client {
-	var transport *http.Transport
-	if t, ok := c.client.Transport.(*http.Transport); ok && t != nil {
-		transport = t.Clone()
-	} else if dt, ok := http.DefaultTransport.(*http.Transport); ok {
-		transport = dt.Clone()
-	} else {
-		transport = &http.Transport{}
+	transport := cloneDefaultTransport()
+	if marker, ok := c.client.Transport.(*bodyErrorTransport); ok {
+		if t, ok := marker.base.(*http.Transport); ok {
+			transport = t.Clone()
+		}
 	}
 	transport.ResponseHeaderTimeout = stallTimeout
 
-	return &http.Client{Timeout: 0, Transport: transport}
+	return newMarkedClient(0, transport)
+}
+
+// bodyErrorTransport marks every error from reading a response body as a
+// *lib.BodyReadError, so a caller can tell a truncated HTTP body from a
+// truncated local file.
+type bodyErrorTransport struct {
+	base http.RoundTripper
+}
+
+func newMarkedClient(timeout time.Duration, transport *http.Transport) *http.Client {
+	base := http.DefaultTransport
+	if transport != nil {
+		base = transport
+	}
+	return &http.Client{Timeout: timeout, Transport: &bodyErrorTransport{base: base}}
+}
+
+func (t *bodyErrorTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if resp != nil && resp.Body != nil {
+		resp.Body = &transportBody{ReadCloser: resp.Body}
+	}
+	return resp, err
+}
+
+type transportBody struct {
+	io.ReadCloser
+}
+
+// Read returns io.EOF unchanged, because readers compare it by identity.
+func (b *transportBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		return n, &lib.BodyReadError{Err: err}
+	}
+	return n, err
 }
 
 // DefaultHTTPClient creates an HTTP client with sensible defaults (no custom TLS).
@@ -386,9 +415,30 @@ func decodeFHIRJSON(r io.Reader, out any) error {
 	dec := json.NewDecoder(r)
 	dec.UseNumber()
 	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("failed to decode response: %w", err)
+		return fmt.Errorf("failed to decode response: %w", markTruncatedBody(err))
 	}
 	return nil
+}
+
+// markTruncatedBody marks a body that ends in the middle of a JSON value as a
+// body read error. The JSON decoder makes this error from a bare io.EOF, which
+// a connection without Content-Length gives when it closes too early.
+func markTruncatedBody(err error) error {
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return &lib.BodyReadError{Err: err}
+	}
+	return err
+}
+
+// downloadStatusError classifies a failed download by its status. It does not
+// keep the body: a download URL often returns a full HTML error page.
+func downloadStatusError(resp *http.Response) *ServiceError {
+	return &ServiceError{
+		Service:    "download",
+		StatusCode: resp.StatusCode,
+		Status:     resp.Status,
+		ErrorType:  lib.ClassifyHTTPError(resp.StatusCode),
+	}
 }
 
 // Download downloads a file from a URL and writes it to a writer
@@ -401,7 +451,7 @@ func (c *HTTPClient) Download(url string, writer io.Writer) (int64, error) {
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
+		return 0, downloadStatusError(resp)
 	}
 
 	// Copy response body to writer
@@ -423,7 +473,7 @@ func (c *HTTPClient) DownloadWithProgress(url string, writer io.Writer, progress
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
+		return 0, downloadStatusError(resp)
 	}
 
 	// Create a progress reader that calls the callback

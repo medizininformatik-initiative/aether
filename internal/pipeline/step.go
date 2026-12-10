@@ -65,13 +65,6 @@ func stopAfterCompletion(result StepResult, err error) error {
 	return &stopError{result: result, err: err}
 }
 
-// errorClassifier is the optional hook a Step implements when it needs a
-// classification rule other than the shared classifyServiceError (the import
-// step preserves its step-name-gated rule this way).
-type errorClassifier interface {
-	ClassifyError(error) models.ErrorType
-}
-
 // RunStep resolves the step registered for name and drives it through the shared
 // lifecycle. It is the single exported entrypoint for running one pipeline step,
 // used by the manual `job run` path and the black-box tests; the orchestration
@@ -129,9 +122,6 @@ func runStep(step Step, ctx *StepContext) error {
 
 	if err != nil {
 		errType := classifyServiceError(err)
-		if c, ok := step.(errorClassifier); ok {
-			errType = c.ClassifyError(err)
-		}
 		lib.LogStepFailed(ctx.Logger, string(name), ctx.Job.JobID, err, errType == models.ErrorTypeTransient)
 		if terr := transitionStep(current, models.StepStatusFailed); terr != nil {
 			return terr

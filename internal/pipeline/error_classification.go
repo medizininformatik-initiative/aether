@@ -27,14 +27,7 @@ func isServiceErrorRetryable(err error) bool {
 // classifyServiceError classifies a service-call error as transient or
 // non-transient, unwrapping %w-wrapped errors via errors.As.
 func classifyServiceError(err error) models.ErrorType {
-	var re retryableError
-	if errors.As(err, &re) {
-		if re.IsRetryable() {
-			return models.ErrorTypeTransient
-		}
-		return models.ErrorTypeNonTransient
-	}
-	if lib.IsNetworkError(err) {
+	if isServiceErrorRetryable(err) {
 		return models.ErrorTypeTransient
 	}
 	return models.ErrorTypeNonTransient

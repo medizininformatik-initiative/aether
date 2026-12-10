@@ -33,18 +33,12 @@ func ResetExtractorFactory() {
 
 // importStep imports FHIR data into the import/ directory. It carries its own
 // step name (torch/local/http) because the registry maps all three names to it
-// and the name selects both the import method and the error-classification rule.
+// and the name selects the import method.
 type importStep struct {
 	name models.StepName
 }
 
 func (s importStep) Name() models.StepName { return s.name }
-
-// ClassifyError preserves import's step-name-gated classification (network
-// errors are transient only for http/torch imports).
-func (s importStep) ClassifyError(err error) models.ErrorType {
-	return classifyImportError(err, s.name)
-}
 
 // Run selects the import method from the step name. It builds its own HTTP
 // client when none was injected (the orchestration-loop path), using the
@@ -355,29 +349,4 @@ func executeTORCHDownload(job *models.PipelineJob, importDir string, httpClient 
 		return nil, fmt.Errorf("failed to get TORCH result: %w", err)
 	}
 	return finishTORCHImport(job, torchClient, fileURLs, "TORCH result URL returned no files", importDir, logger, showProgress, compress, compressionLevel)
-}
-
-// classifyImportError determines if an import error is transient or non-transient
-func classifyImportError(err error, step models.StepName) models.ErrorType {
-	if err == nil {
-		return models.ErrorTypeNonTransient
-	}
-
-	// Check for TORCH-specific errors, including wrapped ones (submit/poll paths
-	// wrap the TORCHError with context).
-	var torchErr *services.TORCHError
-	if errors.As(err, &torchErr) {
-		return torchErr.ErrorType
-	}
-
-	// Network-capable steps: network errors are transient
-	if step == models.StepHttpImport || step == models.StepTorchImport {
-		if lib.IsNetworkError(err) {
-			return models.ErrorTypeTransient
-		}
-	}
-
-	// For local imports, most errors are non-transient (file not found, permissions, etc.)
-	// Default to non-transient
-	return models.ErrorTypeNonTransient
 }

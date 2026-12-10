@@ -1,8 +1,13 @@
 package lib
 
 import (
+	"errors"
+	"io"
 	"math"
-	"strings"
+	"net"
+	"net/url"
+	"slices"
+	"syscall"
 	"time"
 
 	"github.com/medizininformatik-initiative/aether/internal/models"
@@ -55,31 +60,66 @@ func NewRetryConfigFromModel(config models.RetryConfig) RetryConfig {
 	}
 }
 
-// IsNetworkError checks if an error is likely a network-related issue
-// These are typically transient and should be retried
+// IsNetworkError reports whether err is a transient network failure. It
+// decides by error type only; the error text is never searched.
 func IsNetworkError(err error) bool {
 	if err == nil {
 		return false
 	}
 
-	errMsg := strings.ToLower(err.Error())
+	var dnsErr *net.DNSError
+	return isTimeout(err) ||
+		isSocketFailure(err) ||
+		errors.As(err, &dnsErr) ||
+		hasTransientErrno(err) ||
+		isTruncatedStream(err)
+}
 
-	networkErrors := []string{
-		"connection refused",
-		"connection reset",
-		"no such host",
-		"timeout",
-		"temporary failure",
-		"network is unreachable",
-		"deadline exceeded", // Catches "context deadline exceeded"
-		"eof",
+// isSocketFailure accepts a failed read or write on an open connection. A
+// failed dial counts only through its cause (timeout, DNS error, errno), because
+// an invalid address also fails the dial. TLS alerts, which crypto/tls also
+// reports as a *net.OpError, are not accepted: a repeat gets the same alert.
+func isSocketFailure(err error) bool {
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) {
+		return false
+	}
+	return opErr.Op == "read" || opErr.Op == "write"
+}
+
+func isTimeout(err error) bool {
+	var timeoutErr interface{ Timeout() bool }
+	return errors.As(err, &timeoutErr) && timeoutErr.Timeout()
+}
+
+func hasTransientErrno(err error) bool {
+	return slices.ContainsFunc(transientErrnos, func(errno syscall.Errno) bool {
+		return errors.Is(err, errno)
+	})
+}
+
+// A bare end of stream is not a network error: a truncated local file
+// produces the same error. It counts only when an HTTP client or a
+// response body reader reports it.
+func isTruncatedStream(err error) bool {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && isEndOfStream(urlErr.Err) {
+		return true
 	}
 
-	for _, pattern := range networkErrors {
-		if strings.Contains(errMsg, pattern) {
-			return true
-		}
-	}
+	var bodyErr *BodyReadError
+	return errors.As(err, &bodyErr) && isEndOfStream(bodyErr.Err)
+}
 
-	return false
+func isEndOfStream(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+var transientErrnos = []syscall.Errno{
+	syscall.ECONNREFUSED,
+	syscall.ECONNRESET,
+	syscall.ECONNABORTED,
+	syscall.EPIPE,
+	syscall.ENETUNREACH,
+	syscall.EHOSTUNREACH,
 }

@@ -1,13 +1,23 @@
 package lib
 
 import (
+	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
@@ -82,26 +92,155 @@ func TestCalculateBackoff(t *testing.T) {
 	}
 }
 
-func TestIsNetworkError(t *testing.T) {
+func TestIsNetworkError_IgnoresErrorText(t *testing.T) {
+	_, pathErr := os.Open(filepath.Join(t.TempDir(), "timeout.ndjson"))
+	require.Error(t, pathErr)
+
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "file name contains timeout", err: pathErr},
+		{name: "wrapped file name contains timeout", err: fmt.Errorf("import failed: %w", pathErr)},
+		{name: "text names eof and connection reset", err: errors.New("read eof: connection reset by peer")},
+		{name: "dial with a permanent cause", err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no usable address")}},
+		{name: "TLS alert from the server", err: &url.Error{Op: "Get", URL: "https://timeout.example", Err: &net.OpError{Op: "remote error", Net: "tcp", Err: errors.New("tls: bad certificate")}}},
+		{name: "nil error", err: nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.False(t, lib.IsNetworkError(tt.err))
+		})
+	}
+}
+
+func TestIsNetworkError_InvalidPortIsNotNetworkError(t *testing.T) {
+	resp, err := http.Get("http://127.0.0.1:99999/")
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+
+	var addrErr *net.AddrError
+	require.ErrorAs(t, err, &addrErr)
+	assert.False(t, lib.IsNetworkError(err))
+}
+
+func TestIsNetworkError_RealTransportFailures(t *testing.T) {
+	tests := []struct {
+		name string
+		err  func(t *testing.T) error
+	}{
+		{name: "connection refused", err: refusedConnectionError},
+		{name: "connection reset", err: resetConnectionError},
+		{name: "client timeout", err: clientTimeoutError},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.err(t)
+			require.Error(t, err)
+			assert.True(t, lib.IsNetworkError(err))
+			assert.True(t, lib.IsNetworkError(fmt.Errorf("fetch failed: %w", err)))
+		})
+	}
+}
+
+func TestIsNetworkError_TypedErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "context deadline exceeded", err: context.DeadlineExceeded},
+		{name: "wrapped context deadline exceeded", err: fmt.Errorf("x: %w", context.DeadlineExceeded)},
+		{name: "socket read failure", err: &net.OpError{Op: "read", Net: "tcp", Err: errors.New("use of closed network connection")}},
+		{name: "socket write failure", err: &net.OpError{Op: "write", Net: "tcp", Err: errors.New("use of closed network connection")}},
+		{name: "dial refused", err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}},
+		{name: "DNS not found", err: &net.DNSError{Err: "no such host", Name: "example.invalid", IsNotFound: true}},
+		{name: "wrapped ECONNRESET", err: fmt.Errorf("x: %w", syscall.ECONNRESET)},
+		{name: "ECONNREFUSED", err: syscall.ECONNREFUSED},
+		{name: "ECONNABORTED", err: syscall.ECONNABORTED},
+		{name: "EPIPE", err: syscall.EPIPE},
+		{name: "ENETUNREACH", err: syscall.ENETUNREACH},
+		{name: "EHOSTUNREACH", err: syscall.EHOSTUNREACH},
+		{name: "ETIMEDOUT", err: syscall.ETIMEDOUT},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.True(t, lib.IsNetworkError(tt.err))
+		})
+	}
+}
+
+func refusedConnectionError(t *testing.T) error {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := l.Addr().String()
+	require.NoError(t, l.Close())
+
+	resp, err := http.Get("http://" + addr)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	return err
+}
+
+func resetConnectionError(t *testing.T) error {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		// A zero linger time makes Close send a RST instead of a FIN.
+		_ = conn.(*net.TCPConn).SetLinger(0)
+		_ = conn.Close()
+	}()
+
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	resp, err := client.Get("http://" + l.Addr().String())
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	return err
+}
+
+func clientTimeoutError(t *testing.T) error {
+	t.Helper()
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		<-release
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+
+	client := &http.Client{Timeout: 50 * time.Millisecond}
+	resp, err := client.Get(srv.URL)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	return err
+}
+
+func TestIsNetworkError_EndOfStream(t *testing.T) {
 	tests := []struct {
 		name     string
 		err      error
 		expected bool
 	}{
-		{name: "nil error", err: nil, expected: false},
-		{name: "connection refused", err: errors.New("dial tcp: connection refused"), expected: true},
-		{name: "connection reset", err: errors.New("read: connection reset by peer"), expected: true},
-		{name: "no such host", err: errors.New("lookup foo: no such host"), expected: true},
-		{name: "timeout", err: errors.New("i/o timeout"), expected: true},
-		{name: "temporary failure", err: errors.New("temporary failure in name resolution"), expected: true},
-		{name: "network is unreachable", err: errors.New("connect: network is unreachable"), expected: true},
-		{name: "context deadline exceeded", err: errors.New("context deadline exceeded"), expected: true},
-		{name: "plain EOF", err: io.EOF, expected: true},
-		{name: "mixed case connection refused", err: errors.New("Connection Refused"), expected: true},
-		{name: "upper case connection reset", err: errors.New("CONNECTION RESET"), expected: true},
-		{name: "wrapped connection refused", err: fmt.Errorf("request failed: %w", errors.New("connection refused")), expected: true},
-		{name: "wrapped EOF", err: fmt.Errorf("read body: %w", io.EOF), expected: true},
-		{name: "non-network error", err: errors.New("invalid json payload"), expected: false},
+		{name: "server closes before response", err: closedBeforeResponseError(t), expected: true},
+		{name: "unexpected EOF inside url error", err: &url.Error{Op: "Get", URL: "http://x", Err: io.ErrUnexpectedEOF}, expected: true},
+		{name: "unexpected EOF inside body read error", err: &lib.BodyReadError{Err: io.ErrUnexpectedEOF}, expected: true},
+		{name: "EOF inside wrapped body read error", err: fmt.Errorf("failed to download: %w", &lib.BodyReadError{Err: io.ErrUnexpectedEOF}), expected: true},
+		{name: "wrapped unexpected EOF", err: fmt.Errorf("x: %w", io.ErrUnexpectedEOF), expected: false},
+		{name: "bare EOF", err: io.EOF, expected: false},
+		{name: "wrapped EOF", err: fmt.Errorf("read body: %w", io.EOF), expected: false},
+		{name: "body read error with other cause", err: &lib.BodyReadError{Err: errors.New("bad gzip header")}, expected: false},
 	}
 
 	for _, tt := range tests {
@@ -109,6 +248,37 @@ func TestIsNetworkError(t *testing.T) {
 			assert.Equal(t, tt.expected, lib.IsNetworkError(tt.err))
 		})
 	}
+}
+
+func TestBodyReadError_KeepsMessageAndCause(t *testing.T) {
+	err := &lib.BodyReadError{Err: io.ErrUnexpectedEOF}
+
+	assert.Equal(t, io.ErrUnexpectedEOF.Error(), err.Error())
+	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+}
+
+func closedBeforeResponseError(t *testing.T) error {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		// Read the request first: a close with unread data sends a RST, not a FIN.
+		_, _ = http.ReadRequest(bufio.NewReader(conn))
+		_ = conn.Close()
+	}()
+
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	resp, err := client.Get("http://" + l.Addr().String())
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	require.ErrorIs(t, err, io.EOF)
+	return err
 }
 
 func TestShouldRetry(t *testing.T) {

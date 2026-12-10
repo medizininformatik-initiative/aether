@@ -92,6 +92,30 @@ func decodeFailure(err error, version string) *Result {
 	}}, Version: version}
 }
 
+// decodeAfterSchema decodes a document that passed the schema. It returns a
+// result instead of the tables when the decoder fails.
+func decodeAfterSchema(data []byte, doc any) ([]Table, string, *Result) {
+	profiles, version, err := Unwrap(data)
+	if err != nil {
+		// Unwrap returns no version on failure. The parsed document holds
+		// the version that the schema accepted.
+		obj, _ := doc.(map[string]any)
+		version, _ = obj["version"].(string)
+		if findings := envelopeDuplicateKeys(data); len(findings) != 0 {
+			return nil, version, &Result{Findings: findings, Version: version}
+		}
+		return nil, version, decodeFailure(err, version)
+	}
+	tables, findings, err := decodeTables(profiles)
+	if err != nil {
+		return nil, version, decodeFailure(err, version)
+	}
+	if findings != nil {
+		return nil, version, &Result{Findings: findings, Version: version}
+	}
+	return tables, version, nil
+}
+
 // Validate checks a flatten-lookup.json document and returns all findings.
 func Validate(data []byte, opts ...Option) *Result {
 	var cfg options
@@ -121,15 +145,11 @@ func Validate(data []byte, opts ...Option) *Result {
 		}}}
 	}
 	// The schema sees the last value of a duplicate key, but the decoder
-	// fails on the first value that has a wrong type. Each decode failure
-	// after the schema pass is therefore a schema violation.
-	profiles, version, err := Unwrap(data)
-	if err != nil {
-		return decodeFailure(err, version)
-	}
-	var tables []Table
-	if err := json.Unmarshal(profiles, &tables); err != nil {
-		return decodeFailure(err, version)
+	// fails on the first value that has a wrong type. A decode failure after
+	// the schema pass is therefore reported as a duplicate key.
+	tables, version, failure := decodeAfterSchema(data, doc)
+	if failure != nil {
+		return failure
 	}
 	result := &Result{Findings: crossRefFindings(tables, cfg), Version: version}
 	if result.Valid() {

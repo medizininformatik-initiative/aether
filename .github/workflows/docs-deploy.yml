@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - main
-    tags:
-      - 'v*.*.*'
     paths:
       - 'docs/**'
       - '.github/workflows/docs-deploy.yml'
@@ -38,14 +36,7 @@ jobs:
     permissions:
       # Needed to push the built docs to the gh-pages branch.
       contents: write
-    if: >-
-      ${{
-        !(github.event_name == 'release' && github.event.release.prerelease)
-        && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-          && (contains(github.ref_name, '-alpha')
-            || contains(github.ref_name, '-beta')
-            || contains(github.ref_name, '-rc')))
-      }}
+    if: ${{ !(github.event_name == 'release' && github.event.release.prerelease) }}
 
     steps:
       - name: Harden Runner
@@ -65,27 +56,16 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           DISPATCH_TAG: ${{ github.event.inputs.tag }}
-          PUSH_REF: ${{ github.ref }}
-          PUSH_REF_NAME: ${{ github.ref_name }}
           DISPATCH_UPDATE_STABLE: ${{ github.event.inputs.update_stable }}
         run: |
           # build_stable controls whether the version-independent /aether/stable/
           # copy is rebuilt. It tracks non-prerelease releases (job-level `if` already
-          # filters prereleases), plus an explicit workflow_dispatch opt-in for backfills.
+          # filters prereleases), plus an explicit workflow_dispatch opt-in.
           if [[ "${EVENT_NAME}" == "push" ]]; then
-            if [[ "${PUSH_REF}" == refs/tags/* ]]; then
-              # Tag push: workflow triggered by release tag (release event is suppressed
-              # when the release is created with the default GITHUB_TOKEN).
-              echo "version=${PUSH_REF_NAME}" >> "$GITHUB_OUTPUT"
-              echo "ref=${PUSH_REF_NAME}" >> "$GITHUB_OUTPUT"
-              echo "is_release=true" >> "$GITHUB_OUTPUT"
-              echo "build_stable=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "version=dev" >> "$GITHUB_OUTPUT"
-              echo "ref=${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
-              echo "is_release=false" >> "$GITHUB_OUTPUT"
-              echo "build_stable=false" >> "$GITHUB_OUTPUT"
-            fi
+            echo "version=dev" >> "$GITHUB_OUTPUT"
+            echo "ref=${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "is_release=false" >> "$GITHUB_OUTPUT"
+            echo "build_stable=false" >> "$GITHUB_OUTPUT"
           elif [[ "${EVENT_NAME}" == "release" ]]; then
             echo "version=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
             echo "ref=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
@@ -94,10 +74,14 @@ jobs:
           elif [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
             echo "version=${DISPATCH_TAG}" >> "$GITHUB_OUTPUT"
             echo "ref=${DISPATCH_TAG}" >> "$GITHUB_OUTPUT"
-            echo "is_release=false" >> "$GITHUB_OUTPUT"
+            # update_stable=true marks the tag as the latest release, as a
+            # release event does. This is the fallback when the published
+            # release starts no workflow.
             if [[ "${DISPATCH_UPDATE_STABLE}" == "true" ]]; then
+              echo "is_release=true" >> "$GITHUB_OUTPUT"
               echo "build_stable=true" >> "$GITHUB_OUTPUT"
             else
+              echo "is_release=false" >> "$GITHUB_OUTPUT"
               echo "build_stable=false" >> "$GITHUB_OUTPUT"
             fi
           fi

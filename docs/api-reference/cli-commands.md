@@ -478,7 +478,9 @@ file.
 
 ## Environment Variables
 
-Configuration values support environment variable substitution:
+Text values in the configuration file can refer to environment variables with
+`${VAR}`. A bare `$VAR` stays as it is, and an unset `${VAR}` stops the config
+load. See the [Configuration Reference](./config-reference.md):
 
 ```yaml
 services:

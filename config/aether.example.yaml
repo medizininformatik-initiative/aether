@@ -235,13 +235,13 @@ services:
       region: "eu-central-1"
 
       # S3 bucket name (required for s3_upload mode)
-      # Supports environment variables:
-      bucket: "${S3_BUCKET}"
+      # Supports environment variables. An unset variable stops the config load:
+      # bucket: "${S3_BUCKET}"
 
       # AWS credentials
       # Use environment variables to avoid storing credentials in config files:
-      access_key_id: "${AWS_ACCESS_KEY_ID}"
-      secret_access_key: "${AWS_SECRET_ACCESS_KEY}"
+      # access_key_id: "${AWS_ACCESS_KEY_ID}"
+      # secret_access_key: "${AWS_SECRET_ACCESS_KEY}"
 
       # Use path-style addressing (required for MinIO and some S3-compatible stores)
       use_path_style: false

@@ -536,6 +536,14 @@ services:
     url: "${FHIR_SERVER_URL}"
 ```
 
+Only the `${VAR}` form expands. A `$` that is not followed by `{` stays as it
+is (`pa$$w0rd` and `$VAR` are literal). An unset `${VAR}` stops the config load
+with an error that names the variable and the config key. A name that is not an
+identifier (letters, digits, `_`, no digit first) and a `${` without `}` also
+stop the load. A variable that is set to an empty string expands to an empty
+string. There is no escape for a literal `${`. The same rules apply to
+`AETHER_*` overrides. To migrate, replace each bare `$VAR` with `${VAR}`.
+
 ### Overrides (`AETHER_*`)
 
 Every configuration key can be overridden with an `AETHER_`-prefixed variable,

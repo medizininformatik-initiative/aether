@@ -260,6 +260,23 @@ export TORCH_USERNAME="researcher"
 export TORCH_PASSWORD="secret"
 ```
 
+Rules:
+
+- Only the `${VAR}` form expands. A `$` that is not followed by `{` stays as it
+  is. For example, `pa$$w0rd` and `$VAR` are literal values.
+- An unset `${VAR}` stops the config load with an error. The error names the
+  variable and the config key.
+- The name contains only letters, digits and `_`, and does not start with a
+  digit. Other text between `${` and `}`, or a `${` without `}`, stops the
+  config load with an error. This error does not show the text.
+- A variable that is set to an empty string expands to an empty string.
+- The expansion runs one time for a text value. If the value of a variable
+  contains `${OTHER}`, that text stays as it is.
+- There is no escape for a literal `${`.
+- The same rules apply to values from `AETHER_*` overrides.
+
+**Migration:** replace each bare `$VAR` in your config file with `${VAR}`.
+
 ### Overrides: `AETHER_*`
 
 Any configuration key can be overridden with an `AETHER_`-prefixed environment

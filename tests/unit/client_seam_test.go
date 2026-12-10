@@ -175,7 +175,7 @@ func TestImportStep_TorchExtraction_UsesFakeExtractor(t *testing.T) {
 		downloadDir    string
 	)
 	fake := &servicestest.MockExtractor{
-		SubmitFunc: func(path string) (string, error) {
+		SubmitFunc: func(path string, _ []string) (string, error) {
 			submittedCRTDL = path
 			return "http://torch/fhir/__status/job-777", nil
 		},

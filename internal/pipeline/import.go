@@ -171,6 +171,9 @@ func sumFileSizes(files []models.FHIRDataFile) int64 {
 // shared by every downstream pipeline step.
 func executeTORCHExtraction(job *models.PipelineJob, importDir string, httpClient *services.HTTPClient, logger *lib.Logger, showProgress bool, compress bool, compressionLevel string) ([]models.FHIRDataFile, error) {
 	torchClient := extractorFactory(job.Config.Services.TORCH, httpClient, logger)
+	if err := markCohortJob(job, torchClient); err != nil {
+		return nil, err
+	}
 	attachTORCHProgressPersistence(job, torchClient, logger)
 
 	if job.TORCHJobID != "" {
@@ -306,13 +309,20 @@ func attachTORCHProgressPersistence(job *models.PipelineJob, torchClient service
 // the resulting job handle (TORCHJobID + URL) to disk before any long poll, so
 // a crash mid-extraction leaves a recoverable handle to re-attach to.
 func submitAndPersistTORCHHandle(job *models.PipelineJob, torchClient services.Extractor, logger *lib.Logger) error {
+	// A job with a cohort must never submit the CRTDL alone: TORCH would then
+	// extract the full cohort of the CRTDL.
+	patientIDs, err := loadJobCohort(job)
+	if err != nil {
+		return err
+	}
+
 	// The process of a stopped job exits soon, so a new TORCH job would run
 	// without a collector.
 	done, err := beginSubmit(job.Config.JobsDir, job.JobID)
 	if err != nil {
 		return err
 	}
-	extractionURL, err := torchClient.SubmitExtraction(job.CRTDLPath)
+	extractionURL, err := torchClient.SubmitExtraction(job.CRTDLPath, patientIDs)
 	if err != nil {
 		done("")
 		return fmt.Errorf("failed to submit TORCH extraction: %w", err)
@@ -334,6 +344,36 @@ func submitAndPersistTORCHHandle(job *models.PipelineJob, torchClient services.E
 
 	logger.Info("TORCH extraction submitted; handle persisted for resume", "job_id", job.TORCHJobID, "url", extractionURL)
 	return nil
+}
+
+// markCohortJob tells the client of a job with a cohort to hide the patient
+// IDs that TORCH returns. If the client cannot hide them, it returns an error,
+// thus a job with a cohort never runs without this protection. A job that
+// continues re-attaches to its TORCH job without a submit, thus the mark comes
+// from the job and not from the submit.
+func markCohortJob(job *models.PipelineJob, torchClient services.Extractor) error {
+	if job.CohortPath == "" {
+		return nil
+	}
+	marker, ok := torchClient.(services.CohortJobMarker)
+	if !ok {
+		return errors.New("the TORCH client cannot hide patient IDs, which a job with a cohort requires")
+	}
+	marker.MarkCohortJob()
+	return nil
+}
+
+// loadJobCohort returns the patient IDs of the job, or nil when TORCH selects
+// the cohort from the CRTDL.
+func loadJobCohort(job *models.PipelineJob) ([]string, error) {
+	if job.CohortPath == "" {
+		return nil, nil
+	}
+	ids, err := services.ReadCohortFile(job.CohortPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the cohort of the job: %w", err)
+	}
+	return ids, nil
 }
 
 // executeTORCHDownload downloads files from a direct TORCH result URL

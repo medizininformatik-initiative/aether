@@ -41,7 +41,7 @@ func (s *reattachTestServer) close() { s.server.Close() }
 func newTORCHTestClientConfig(baseURL string) models.TORCHConfig {
 	return models.TORCHConfig{
 		BaseURL:            baseURL,
-		ExtractionTimeout:  1 * time.Minute,
+		ExtractionTimeout:  20 * time.Second,
 		PollingInterval:    1 * time.Second,
 		MaxPollingInterval: 1 * time.Second,
 	}

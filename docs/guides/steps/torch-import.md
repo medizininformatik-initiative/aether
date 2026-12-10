@@ -5,7 +5,7 @@ Extracts patient data from a TORCH server. Supports two modes: CRTDL-based extra
 ## What it does
 
 **CRTDL mode** (submit + poll + download):
-- Sends CRTDL query to TORCH
+- Sends CRTDL query to TORCH, and the patient IDs of a [cohort file](#cohort-file) if you give one
 - Polls for extraction completion
 - Downloads FHIR NDJSON data
 
@@ -99,6 +99,14 @@ pipeline:
 aether pipeline start aether.yaml crtdl.json
 ```
 
+### With a cohort file
+
+```bash
+aether pipeline start aether.yaml crtdl.json --cohort-file patients.txt
+```
+
+TORCH extracts only the patients of the file. See [Cohort file](#cohort-file).
+
 ### With TORCH URL
 
 ```bash
@@ -106,6 +114,63 @@ aether pipeline start aether.yaml crtdl.json "https://torch.example.com/fhir/ext
 ```
 
 URLs containing `/fhir/extraction/` or `/fhir/result/` are automatically recognized as TORCH URLs. See the [TORCH Integration guide](../torch-integration.md#direct-torch-url-import) for details.
+
+## Cohort file
+
+Usually TORCH selects the cohort from the cohort definition of the CRTDL. If
+you already have a list of patients, give it with `--cohort-file`. Then aether
+sends each patient ID as a `patient` parameter in the `$extract-data`
+request, after the `crtdl` parameter. TORCH does not select a cohort from the
+CRTDL and extracts only these patients. TORCH still uses the data extraction
+part of the CRTDL.
+
+The file is plain text with one patient ID in each line:
+
+```text
+12345
+Patient/67890
+pat-a.1
+```
+
+- A line is an ID or `Patient/<id>`. The ID has 1 to 64 characters from
+  `A-Z`, `a-z`, `0-9`, `-` and `.` (the FHIR `id` type).
+- aether removes the white space at the start and the end of each line. Line
+  ends can be LF or CRLF.
+- aether ignores blank lines. There is no comment syntax.
+- aether ignores a UTF-8 byte order mark at the start of the file.
+- aether sends each ID as it is in the file, in the sequence of the file.
+
+`pipeline start` checks the file before it creates the job. It stops with an
+error if the file does not exist, has no ID, has a line of a different form,
+or has an ID two times. `123` and `Patient/123` are the same ID. The error
+gives the line number, but not the content of the line.
+
+`--cohort-file` is permitted only when the job submits the CRTDL to TORCH:
+the first import step must be `torch`, and the input must not be a TORCH
+result URL. With a TORCH result URL, `local_import` or `http_import`, the
+start stops with an error.
+
+aether copies the file to `jobs/<job-id>/cohort.txt` and records this path in
+the job state. Each submit of the job reads the IDs from this copy: also a
+new submit after a lost job handle, after `aether job stop`, or in
+`aether pipeline continue`. Thus you can delete or change the original file
+after the start. If the copy is missing or not valid, the submit fails, and
+aether does not send the CRTDL without the patients. The copy contains patient
+IDs, thus protect the job directory as you protect the other patient data.
+
+The messages of aether about the cohort file and the submit give only the
+number of IDs. The job state holds only the path of the copy. If TORCH rejects
+a submit with a cohort, the log and the error give the HTTP status, but not the
+response body, because the body can contain a patient ID. Without a cohort
+file, the error gives the body.
+
+When the TORCH job is complete, the status poll gives a completion manifest.
+TORCH puts the patient IDs of the request into this manifest. For a job with a
+cohort file, aether does not write the manifest to the log or to an error. The
+log gives only the size of the manifest. This also applies when
+`pipeline continue` attaches again to the TORCH job. The error bodies of the
+status poll and the response bodies of cancel and download go to the log and
+the error unchanged.
 
 ## Configuration Options
 

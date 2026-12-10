@@ -116,7 +116,13 @@ func TestStopRequestWatcher_RemoveWaitsForStopThatCameDuringSubmit(t *testing.T)
 	removeWatcher := watchStopRequests(jobsDir, job.JobID, services.NewStopRequestCheck(jobsDir, job.JobID), logger, 10*time.Millisecond,
 		func(code int) { exited <- code })
 	stepResult := runTORCHStepInBackground(job, logger)
-	<-submitStarted
+	select {
+	case <-submitStarted:
+	case err := <-stepResult:
+		t.Fatalf("the step ended before its submit reached TORCH: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the submit did not reach TORCH")
+	}
 	require.NoError(t, services.RequestStop(jobsDir, job.JobID))
 	require.Eventually(t, func() bool { return stopRecorded(jobsDir, job.JobID) },
 		5*time.Second, 5*time.Millisecond, "stop recorded")

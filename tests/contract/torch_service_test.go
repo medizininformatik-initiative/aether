@@ -96,7 +96,7 @@ func TestTORCHService_SubmitExtraction_Success(t *testing.T) {
 	}
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
 
-	extractionURL, err := client.SubmitExtraction(crtdlPath)
+	extractionURL, err := client.SubmitExtraction(crtdlPath, nil)
 	assert.NoError(t, err)
 	assert.Equal(t, server.URL+"/fhir/extraction/job-123", extractionURL)
 }
@@ -134,7 +134,7 @@ func TestTORCHService_SubmitExtraction_InvalidCRTDL(t *testing.T) {
 	}
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
 
-	_, err := client.SubmitExtraction(crtdlPath)
+	_, err := client.SubmitExtraction(crtdlPath, nil)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "400")
 	assert.Contains(t, err.Error(), "CRTDL validation failed")
@@ -163,7 +163,7 @@ func TestTORCHService_SubmitExtraction_Unauthorized(t *testing.T) {
 	}
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
 
-	_, err := client.SubmitExtraction(crtdlPath)
+	_, err := client.SubmitExtraction(crtdlPath, nil)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "401")
 }
@@ -543,7 +543,7 @@ func TestTORCHService_EndToEnd_SubmitPollDownload(t *testing.T) {
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
 
 	// Submit extraction
-	extractionURL, err := client.SubmitExtraction(crtdlPath)
+	extractionURL, err := client.SubmitExtraction(crtdlPath, nil)
 	require.NoError(t, err)
 	assert.Equal(t, server.URL+extractionJobPath, extractionURL)
 

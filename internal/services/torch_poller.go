@@ -77,7 +77,7 @@ func (c *TORCHClient) handlePollResponse(resp *http.Response) pollOutcome {
 
 	case http.StatusOK:
 		c.logger.Info("TORCH extraction completed")
-		c.logger.Debug("TORCH extraction response body", "body", string(bodyBytes))
+		c.logger.Debug("TORCH extraction response body", "body", c.manifestText(bodyBytes), "body_size", len(bodyBytes))
 		fileURLs, err := c.parseExtractionResult(bodyBytes)
 		if err != nil {
 			return pollOutcome{err: err}

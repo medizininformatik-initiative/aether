@@ -15,26 +15,8 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
-
-// countingStateFileOps wraps the default file ops and fails the Nth WriteFile call.
-type countingStateFileOps struct {
-	writeCount int
-	failOnNth  int
-	failErr    error
-}
-
-func (c *countingStateFileOps) WriteFile(name string, data []byte, perm os.FileMode) error {
-	c.writeCount++
-	if c.writeCount == c.failOnNth {
-		return c.failErr
-	}
-	return os.WriteFile(name, data, perm)
-}
-func (c *countingStateFileOps) Rename(oldpath, newpath string) error {
-	return os.Rename(oldpath, newpath)
-}
-func (c *countingStateFileOps) Remove(name string) error { return os.Remove(name) }
 
 // Helper to create a test job with given steps
 func createJobForPipelineTests(steps []models.StepName) models.PipelineJob {
@@ -425,9 +407,9 @@ func TestCreateJob_FailsWhenSaveStateAfterCRTDLPreparationFails(t *testing.T) {
 	original := services.StateFileOpsProvider
 	t.Cleanup(func() { services.StateFileOpsProvider = original })
 
-	ops := &countingStateFileOps{
-		failOnNth: 2,
-		failErr:   errors.New("simulated write failure"),
+	ops := &testhelpers.CountingStateFileOps{
+		FailOnNth: 2,
+		FailErr:   errors.New("simulated write failure"),
 	}
 	services.StateFileOpsProvider = ops
 
@@ -437,7 +419,7 @@ func TestCreateJob_FailsWhenSaveStateAfterCRTDLPreparationFails(t *testing.T) {
 	assert.Nil(t, job)
 	assert.Contains(t, err.Error(), "save job state after CRTDL preparation",
 		"Error must come from the post-PrepareCRTDL SaveJobState branch (job.go:107-109)")
-	assert.GreaterOrEqual(t, ops.writeCount, 2, "Second SaveJobState must have been attempted")
+	assert.GreaterOrEqual(t, ops.WriteCount, 2, "Second SaveJobState must have been attempted")
 }
 
 // TestCreateJob_NoImportStepEnabled tests CreateJob when no import step is enabled

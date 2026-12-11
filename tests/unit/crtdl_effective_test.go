@@ -10,6 +10,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 const effectiveGroupURL = "https://www.medizininformatik-initiative.de/fhir/core/modul-person/StructureDefinition/PatientPseudonymisiert"
@@ -26,7 +27,7 @@ func effectiveLookupTables() []models.LookupTable {
 }
 
 func TestEffectiveCRTDL_EnrichmentAttributeMissingFromLookupIsFound(t *testing.T) {
-	path := writeCRTDLFile(t, t.TempDir(), "crtdl.json", crtdlWithoutPatientIdentifier())
+	path := testhelpers.WriteCRTDLFile(t, t.TempDir(), "crtdl.json", testhelpers.CrtdlWithoutPatientIdentifier())
 	config := models.ProjectConfig{Services: models.ServiceConfig{CRTDLPreprocessing: models.CRTDLPreprocessingConfig{
 		Enabled: true,
 		Enrichments: []models.GroupEnrichment{{
@@ -44,7 +45,7 @@ func TestEffectiveCRTDL_EnrichmentAttributeMissingFromLookupIsFound(t *testing.T
 }
 
 func TestEffectiveCRTDL_PreprocessingDisabledKeepsOriginal(t *testing.T) {
-	path := writeCRTDLFile(t, t.TempDir(), "crtdl.json", crtdlWithoutPatientIdentifier())
+	path := testhelpers.WriteCRTDLFile(t, t.TempDir(), "crtdl.json", testhelpers.CrtdlWithoutPatientIdentifier())
 
 	doc, err := pipeline.EffectiveCRTDL(models.ProjectConfig{}, path)
 	require.NoError(t, err)

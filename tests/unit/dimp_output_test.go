@@ -13,6 +13,7 @@ import (
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // runDIMPStepWithInput writes content to import/patients.ndjson, runs the
@@ -26,8 +27,8 @@ func runDIMPStepWithInput(t *testing.T, dimpURL, content string) (stdout, logs s
 	require.NoError(t, os.WriteFile(filepath.Join(importDir, "patients.ndjson"), []byte(content), 0644))
 
 	var logBuf bytes.Buffer
-	stop := captureStdoutForTest(t)
-	err = runPipelineStep(models.StepDIMP, createDIMPTestJob(dimpURL), tmpDir, lib.NewLoggerWithWriter(lib.LogLevelDebug, &logBuf))
+	stop := testhelpers.CaptureStdoutForTest(t)
+	err = testhelpers.RunPipelineStep(models.StepDIMP, testhelpers.CreateDIMPTestJob(dimpURL), tmpDir, lib.NewLoggerWithWriter(lib.LogLevelDebug, &logBuf))
 	stdout = stop()
 	return stdout, logBuf.String(), err
 }
@@ -35,7 +36,7 @@ func runDIMPStepWithInput(t *testing.T, dimpURL, content string) (stdout, logs s
 // The resource count fails for a file that ends with invalid JSON, so the
 // step processes the valid resources without a progress bar.
 func TestExecuteDIMPStep_InvalidJSONAfterValidResourcesReportsItsOneBasedPosition(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	content := `{"resourceType":"Patient","id":"p1"}` + "\n" +
@@ -66,7 +67,7 @@ func TestExecuteDIMPStep_DIMPErrorWithoutProgressBarReportsOneBasedPositions(t *
 }
 
 func TestExecuteDIMPStep_EmptyFileRunsWithoutProgressBar(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	_, logs, err := runDIMPStepWithInput(t, server.URL, "")
@@ -76,7 +77,7 @@ func TestExecuteDIMPStep_EmptyFileRunsWithoutProgressBar(t *testing.T) {
 }
 
 func TestExecuteDIMPStep_ValidFileHasKnownResourceCount(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	_, logs, err := runDIMPStepWithInput(t, server.URL, `{"resourceType":"Patient","id":"p1"}`+"\n")
@@ -87,7 +88,7 @@ func TestExecuteDIMPStep_ValidFileHasKnownResourceCount(t *testing.T) {
 }
 
 func TestExecuteDIMPStep_ResumeCountsResourcesOfAlreadyProcessedFiles(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
@@ -95,21 +96,21 @@ func TestExecuteDIMPStep_ResumeCountsResourcesOfAlreadyProcessedFiles(t *testing
 	dimpDir := filepath.Join(tmpDir, "dimp")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 	require.NoError(t, os.MkdirAll(dimpDir, 0755))
-	writeDIMPNDJSON(t, filepath.Join(importDir, "done.ndjson"), []map[string]any{
+	testhelpers.WriteDIMPNDJSON(t, filepath.Join(importDir, "done.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 		{"resourceType": "Patient", "id": "p2"},
 	})
-	writeDIMPNDJSON(t, filepath.Join(dimpDir, "dimped_done.ndjson"), []map[string]any{
+	testhelpers.WriteDIMPNDJSON(t, filepath.Join(dimpDir, "dimped_done.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "pseudo-p1"},
 		{"resourceType": "Patient", "id": "pseudo-p2"},
 	})
-	writeDIMPNDJSON(t, filepath.Join(importDir, "new.ndjson"), []map[string]any{
+	testhelpers.WriteDIMPNDJSON(t, filepath.Join(importDir, "new.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p3"},
 	})
 
 	var logBuf bytes.Buffer
-	stop := captureStdoutForTest(t)
-	err := runPipelineStep(models.StepDIMP, createDIMPTestJob(server.URL), tmpDir, lib.NewLoggerWithWriter(lib.LogLevelDebug, &logBuf))
+	stop := testhelpers.CaptureStdoutForTest(t)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, testhelpers.CreateDIMPTestJob(server.URL), tmpDir, lib.NewLoggerWithWriter(lib.LogLevelDebug, &logBuf))
 	stop()
 
 	require.NoError(t, err)

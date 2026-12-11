@@ -19,6 +19,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // newBoundaryTestClient builds a TORCH client against the given server with the
@@ -131,7 +132,7 @@ func TestTORCHClient_DownloadExtractionFiles_ProgressCountsFilesFromOne(t *testi
 	client := newBoundaryTestClient(server.URL, 1, time.Millisecond)
 	fileURLs := []string{server.URL + "/output/a.ndjson", server.URL + "/output/b.ndjson"}
 
-	stop := captureStdoutForTest(t)
+	stop := testhelpers.CaptureStdoutForTest(t)
 	files, err := client.DownloadExtractionFiles(fileURLs, t.TempDir(), true, false, "")
 	out := stop()
 
@@ -156,7 +157,7 @@ func TestTORCHClient_DownloadExtractionFiles_ProgressShowsFailureMarker(t *testi
 
 	client := newBoundaryTestClient(server.URL, 1, time.Millisecond)
 
-	stop := captureStdoutForTest(t)
+	stop := testhelpers.CaptureStdoutForTest(t)
 	_, err := client.DownloadExtractionFiles(
 		[]string{server.URL + "/output/a.ndjson"}, t.TempDir(), true, false, "")
 	out := stop()

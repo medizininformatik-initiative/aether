@@ -17,6 +17,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // newFailingFHIRServer returns a server that rejects every request with the
@@ -137,29 +138,18 @@ func TestRequestDump_WarnsOnlyWhenResponseWriteFails(t *testing.T) {
 	})
 }
 
-// stageTransferSendInput writes one input file for a transfer_load send step and
-// returns the job directory.
-func stageTransferSendInput(t *testing.T, jobsDir, jobID string) string {
-	t.Helper()
-	jobDir := filepath.Join(jobsDir, jobID)
-	inputDir := filepath.Join(jobDir, "csv")
-	require.NoError(t, os.MkdirAll(inputDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "patient.csv"), []byte("id\n1\n"), 0o600))
-	return jobDir
-}
-
 func TestSendStep_DumpsRejectedBinaryWithoutPayload(t *testing.T) {
 	server := newFailingFHIRServer(t, http.StatusBadRequest)
 
 	jobsDir := t.TempDir()
 	jobID := "test-send-dump-binary"
-	jobDir := stageTransferSendInput(t, jobsDir, jobID)
+	jobDir := testhelpers.StageTransferSendInput(t, jobsDir, jobID)
 
-	job := createSendTestJob(server.URL, jobID, jobsDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, jobsDir)
 	job.Config.Retry.MaxAttempts = 1
 	job.Config.Services.Send.DumpFailedRequests = true
 
-	err := runPipelineStep(models.StepSend, job, jobDir, lib.NewLogger(lib.LogLevelError))
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, lib.NewLogger(lib.LogLevelError))
 	require.Error(t, err)
 
 	matches, globErr := filepath.Glob(filepath.Join(jobDir, "send", "failed", "binary-*.request.json"))
@@ -181,12 +171,12 @@ func TestSendStep_WritesNoDumpWhenDisabled(t *testing.T) {
 
 	jobsDir := t.TempDir()
 	jobID := "test-send-dump-disabled"
-	jobDir := stageTransferSendInput(t, jobsDir, jobID)
+	jobDir := testhelpers.StageTransferSendInput(t, jobsDir, jobID)
 
-	job := createSendTestJob(server.URL, jobID, jobsDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, jobsDir)
 	job.Config.Retry.MaxAttempts = 1
 
-	err := runPipelineStep(models.StepSend, job, jobDir, lib.NewLogger(lib.LogLevelError))
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, lib.NewLogger(lib.LogLevelError))
 	require.Error(t, err)
 
 	_, statErr := os.Stat(filepath.Join(jobDir, "send", "failed"))
@@ -209,13 +199,13 @@ func TestSendStep_DumpsRejectedDocumentReference(t *testing.T) {
 
 	jobsDir := t.TempDir()
 	jobID := "test-send-dump-docref"
-	jobDir := stageTransferSendInput(t, jobsDir, jobID)
+	jobDir := testhelpers.StageTransferSendInput(t, jobsDir, jobID)
 
-	job := createSendTestJob(server.URL, jobID, jobsDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, jobsDir)
 	job.Config.Retry.MaxAttempts = 1
 	job.Config.Services.Send.DumpFailedRequests = true
 
-	err := runPipelineStep(models.StepSend, job, jobDir, lib.NewLogger(lib.LogLevelError))
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, lib.NewLogger(lib.LogLevelError))
 	require.Error(t, err)
 	require.True(t, rejected, "the test must reach the DocumentReference upload")
 
@@ -237,17 +227,17 @@ func TestSendStep_DumpFailureKeepsTheSendError(t *testing.T) {
 
 	jobsDir := t.TempDir()
 	jobID := "test-send-dump-unwritable"
-	jobDir := stageTransferSendInput(t, jobsDir, jobID)
+	jobDir := testhelpers.StageTransferSendInput(t, jobsDir, jobID)
 
 	// A regular file where the dump directory belongs makes every write fail.
 	require.NoError(t, os.MkdirAll(filepath.Join(jobDir, "send"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(jobDir, "send", "failed"), []byte("not a directory"), 0o600))
 
-	job := createSendTestJob(server.URL, jobID, jobsDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, jobsDir)
 	job.Config.Retry.MaxAttempts = 1
 	job.Config.Services.Send.DumpFailedRequests = true
 
-	err := runPipelineStep(models.StepSend, job, jobDir, lib.NewLogger(lib.LogLevelError))
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, lib.NewLogger(lib.LogLevelError))
 
 	require.Error(t, err, "a failed dump must not hide the rejected upload")
 	assert.Contains(t, err.Error(), "failed to upload Binary")
@@ -264,12 +254,12 @@ func TestSendStep_DumpsRejectedTransactionBundle(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "core.ndjson"),
 		[]byte(`{"resourceType":"Patient","id":"1"}`+"\n"), 0o600))
 
-	job := createSendTestJob(server.URL, jobID, jobsDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, jobsDir)
 	job.Config.Retry.MaxAttempts = 1
 	job.Config.Services.Send.SendAs = models.SendModeDirectResourceLoad
 	job.Config.Services.Send.DumpFailedRequests = true
 
-	err := runPipelineStep(models.StepSend, job, jobDir, lib.NewLogger(lib.LogLevelError))
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, lib.NewLogger(lib.LogLevelError))
 	require.Error(t, err)
 
 	content, readErr := os.ReadFile(filepath.Join(jobDir, "send", "failed", "core-batch-1.request.json"))

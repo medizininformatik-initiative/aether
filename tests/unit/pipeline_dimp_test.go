@@ -17,90 +17,15 @@ import (
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // Helper functions for DIMP pipeline tests
 
-func createDIMPTestLogger() *lib.Logger {
-	return lib.NewLogger(lib.LogLevelDebug)
-}
-
-func createDIMPTestJob(dimpURL string) *models.PipelineJob {
-	job := &models.PipelineJob{
-		JobID:       "test-dimp-job",
-		Status:      models.JobStatusInProgress,
-		CurrentStep: string(models.StepDIMP),
-		CreatedAt:   time.Now(),
-		Steps:       []models.PipelineStep{},
-		Config: models.ProjectConfig{
-			Services: models.ServiceConfig{
-				DIMP: models.DIMPConfig{
-					URL:                    dimpURL,
-					BundleSplitThresholdMB: 10,
-				},
-			},
-			Retry: FastRetryConfig(),
-		},
-	}
-	// Include import step before DIMP (required for GetStepInputDir to work correctly)
-	job.Config.Pipeline.EnabledSteps = []models.StepName{models.StepLocalImport, models.StepDIMP}
-	return job
-}
-
 func createDIMPTestJobDisabled() *models.PipelineJob {
-	job := createDIMPTestJob("")
+	job := testhelpers.CreateDIMPTestJob("")
 	job.Config.Pipeline.EnabledSteps = []models.StepName{} // DIMP not enabled
 	return job
-}
-
-func createMockDIMPServer() *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var resource map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&resource)
-
-		// Pseudonymize resource by adding prefix
-		if id, ok := resource["id"].(string); ok {
-			resource["id"] = "pseudo-" + id
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		// Ignore errors in test server - test framework will handle write failures
-		_ = json.NewEncoder(w).Encode(resource)
-	}))
-}
-
-func writeDIMPNDJSON(t *testing.T, filename string, data []map[string]any) {
-	f, err := os.Create(filename)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, f.Close()) }()
-
-	for _, item := range data {
-		bytes, err := json.Marshal(item)
-		require.NoError(t, err)
-		_, err = f.Write(bytes)
-		require.NoError(t, err)
-		_, err = f.WriteString("\n")
-		require.NoError(t, err)
-	}
-}
-
-func readDIMPNDJSON(t *testing.T, filename string) []map[string]any {
-	bytes, err := os.ReadFile(filename)
-	require.NoError(t, err)
-
-	var results []map[string]any
-	content := string(bytes)
-	for _, line := range strings.Split(content, "\n") {
-		if line == "" {
-			continue
-		}
-		var item map[string]any
-		err := json.Unmarshal([]byte(line), &item)
-		require.NoError(t, err)
-		results = append(results, item)
-	}
-
-	return results
 }
 
 // Tests for ExecuteDIMPStep function
@@ -109,31 +34,31 @@ func readDIMPNDJSON(t *testing.T, filename string) []map[string]any {
 func TestExecuteDIMPStep_DisabledStep(t *testing.T) {
 	tmpDir := t.TempDir()
 	job := createDIMPTestJobDisabled()
-	logger := createDIMPTestLogger()
+	logger := testhelpers.CreateDIMPTestLogger()
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 }
 
 // TestExecuteDIMPStep_MissingDIMPURL verifies error when DIMP URL not configured
 func TestExecuteDIMPStep_MissingDIMPURL(t *testing.T) {
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob("") // Empty URL
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob("") // Empty URL
+	logger := testhelpers.CreateDIMPTestLogger()
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "DIMP service URL not configured")
 }
 
 // TestExecuteDIMPStep_FailedToCreateOutputDir verifies error when output dir creation fails
 func TestExecuteDIMPStep_FailedToCreateOutputDir(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	// Create a file where we need a directory
 	pseudonymizedPath := filepath.Join(tmpDir, "dimp")
@@ -141,37 +66,37 @@ func TestExecuteDIMPStep_FailedToCreateOutputDir(t *testing.T) {
 	require.NoError(t, cerr)
 	require.NoError(t, f.Close())
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to create output directory")
 }
 
 // TestExecuteDIMPStep_NoFilesFound verifies error when no NDJSON files found
 func TestExecuteDIMPStep_NoFilesFound(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	// Create empty import directory
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "no FHIR NDJSON files found")
 }
 
 // TestExecuteDIMPStep_ProcessSimpleResources processes non-Bundle resources successfully
 func TestExecuteDIMPStep_ProcessSimpleResources(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	// Create import directory with test file
 	importDir := filepath.Join(tmpDir, "import")
@@ -182,9 +107,9 @@ func TestExecuteDIMPStep_ProcessSimpleResources(t *testing.T) {
 		{"resourceType": "Patient", "id": "p1", "name": []any{map[string]any{"family": "Smith"}}},
 		{"resourceType": "Patient", "id": "p2", "name": []any{map[string]any{"family": "Jones"}}},
 	}
-	writeDIMPNDJSON(t, inputFile, patients)
+	testhelpers.WriteDIMPNDJSON(t, inputFile, patients)
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify output file was created
@@ -192,7 +117,7 @@ func TestExecuteDIMPStep_ProcessSimpleResources(t *testing.T) {
 	assert.FileExists(t, outputFile)
 
 	// Verify pseudonymized content
-	resources := readDIMPNDJSON(t, outputFile)
+	resources := testhelpers.ReadDIMPNDJSON(t, outputFile)
 	assert.Len(t, resources, 2)
 	assert.Equal(t, "pseudo-p1", resources[0]["id"])
 	assert.Equal(t, "pseudo-p2", resources[1]["id"])
@@ -211,19 +136,19 @@ func TestExecuteDIMPStep_UsesConfiguredTimeout(t *testing.T) {
 	defer close(release)
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
+	job := testhelpers.CreateDIMPTestJob(server.URL)
 	job.Config.Services.DIMP.Timeout = 50 * time.Millisecond
 	job.Config.Retry.MaxAttempts = 1
-	logger := createDIMPTestLogger()
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
-	writeDIMPNDJSON(t, filepath.Join(importDir, "patients.ndjson"), []map[string]any{
+	testhelpers.WriteDIMPNDJSON(t, filepath.Join(importDir, "patients.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
 	start := time.Now()
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Less(t, time.Since(start), 5*time.Second,
 		"the step must stop at the configured timeout, not at the hard-coded 30s")
@@ -243,29 +168,29 @@ func TestExecuteDIMPStep_SendsConfiguredAuth(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
+	job := testhelpers.CreateDIMPTestJob(server.URL)
 	job.Config.Services.DIMP.Auth = models.AuthConfig{APIKey: "dimp-secret"}
-	logger := createDIMPTestLogger()
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
-	writeDIMPNDJSON(t, filepath.Join(importDir, "patients.ndjson"), []map[string]any{
+	testhelpers.WriteDIMPNDJSON(t, filepath.Join(importDir, "patients.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
-	require.NoError(t, runPipelineStep(models.StepDIMP, job, tmpDir, logger))
+	require.NoError(t, testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger))
 
 	assert.Equal(t, "dimp-secret", gotKey)
 }
 
 // TestExecuteDIMPStep_ResumeProcessing skips already processed files
 func TestExecuteDIMPStep_ResumeProcessing(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	// Create import and pseudonymized directories
 	importDir := filepath.Join(tmpDir, "import")
@@ -278,32 +203,32 @@ func TestExecuteDIMPStep_ResumeProcessing(t *testing.T) {
 	patients := []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	}
-	writeDIMPNDJSON(t, inputFile, patients)
+	testhelpers.WriteDIMPNDJSON(t, inputFile, patients)
 
 	// Pre-create output file to simulate resume
 	outputFile := filepath.Join(pseudonymizedDir, "dimped_patients.ndjson")
 	existingData := []map[string]any{
 		{"resourceType": "Patient", "id": "pseudo-p1"},
 	}
-	writeDIMPNDJSON(t, outputFile, existingData)
+	testhelpers.WriteDIMPNDJSON(t, outputFile, existingData)
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify file still has original content (wasn't reprocessed)
-	resources := readDIMPNDJSON(t, outputFile)
+	resources := testhelpers.ReadDIMPNDJSON(t, outputFile)
 	assert.Len(t, resources, 1)
 	assert.Equal(t, "pseudo-p1", resources[0]["id"])
 }
 
 // TestExecuteDIMPStep_InvalidJSON returns error on malformed JSON
 func TestExecuteDIMPStep_InvalidJSON(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -316,20 +241,20 @@ func TestExecuteDIMPStep_InvalidJSON(t *testing.T) {
 	require.NoError(t, ferr)
 	require.NoError(t, f.Close())
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to parse")
 }
 
 // TestExecuteDIMPStep_ProcessBundleWithoutSplit processes Bundle below threshold directly
 func TestExecuteDIMPStep_ProcessBundleWithoutSplit(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
+	job := testhelpers.CreateDIMPTestJob(server.URL)
 	job.Config.Services.DIMP.BundleSplitThresholdMB = 100 // High threshold, won't split
-	logger := createDIMPTestLogger()
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -349,9 +274,9 @@ func TestExecuteDIMPStep_ProcessBundleWithoutSplit(t *testing.T) {
 			},
 		},
 	}
-	writeDIMPNDJSON(t, inputFile, []map[string]any{bundle})
+	testhelpers.WriteDIMPNDJSON(t, inputFile, []map[string]any{bundle})
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	outputFile := filepath.Join(tmpDir, "dimp", "dimped_bundles.ndjson")
@@ -360,23 +285,23 @@ func TestExecuteDIMPStep_ProcessBundleWithoutSplit(t *testing.T) {
 
 // TestExecuteDIMPStep_ProcessBundleWithSplit splits large Bundles correctly
 func TestExecuteDIMPStep_ProcessBundleWithSplit(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
+	job := testhelpers.CreateDIMPTestJob(server.URL)
 	job.Config.Services.DIMP.BundleSplitThresholdMB = 1 // Low threshold to force splitting
-	logger := createDIMPTestLogger()
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 
 	// Create Bundle with multiple entries that will be split
 	inputFile := filepath.Join(importDir, "bundles.ndjson")
-	bundle := CreateTestBundle(20, 100) // 20 entries, ~100KB each = ~2MB total
-	writeDIMPNDJSON(t, inputFile, []map[string]any{bundle})
+	bundle := testhelpers.CreateTestBundle(20, 100) // 20 entries, ~100KB each = ~2MB total
+	testhelpers.WriteDIMPNDJSON(t, inputFile, []map[string]any{bundle})
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	outputFile := filepath.Join(tmpDir, "dimp", "dimped_bundles.ndjson")
@@ -393,28 +318,28 @@ func TestExecuteDIMPStep_DIMPServiceError(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 
 	inputFile := filepath.Join(importDir, "patients.ndjson")
 	patients := []map[string]any{{"resourceType": "Patient", "id": "p1"}}
-	writeDIMPNDJSON(t, inputFile, patients)
+	testhelpers.WriteDIMPNDJSON(t, inputFile, patients)
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.Error(t, err)
 }
 
 // TestExecuteDIMPStep_MultipleFiles processes multiple NDJSON files
 func TestExecuteDIMPStep_MultipleFiles(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -424,10 +349,10 @@ func TestExecuteDIMPStep_MultipleFiles(t *testing.T) {
 	for _, filename := range files {
 		inputFile := filepath.Join(importDir, filename)
 		data := []map[string]any{{"resourceType": "Patient", "id": "test-1"}}
-		writeDIMPNDJSON(t, inputFile, data)
+		testhelpers.WriteDIMPNDJSON(t, inputFile, data)
 	}
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify all output files were created
@@ -439,21 +364,21 @@ func TestExecuteDIMPStep_MultipleFiles(t *testing.T) {
 
 // TestExecuteDIMPStep_StepStateUpdated verifies step state is properly recorded
 func TestExecuteDIMPStep_StepStateUpdated(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 
 	inputFile := filepath.Join(importDir, "patients.ndjson")
 	patients := []map[string]any{{"resourceType": "Patient", "id": "p1"}}
-	writeDIMPNDJSON(t, inputFile, patients)
+	testhelpers.WriteDIMPNDJSON(t, inputFile, patients)
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify step was added to job
@@ -468,12 +393,12 @@ func TestExecuteDIMPStep_StepStateUpdated(t *testing.T) {
 
 // TestExecuteDIMPStep_EmptyLines skips empty lines in NDJSON
 func TestExecuteDIMPStep_EmptyLines(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -490,23 +415,23 @@ func TestExecuteDIMPStep_EmptyLines(t *testing.T) {
 	require.NoError(t, ferr)
 	require.NoError(t, f.Close())
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	outputFile := filepath.Join(tmpDir, "dimp", "dimped_sparse.ndjson")
-	resources := readDIMPNDJSON(t, outputFile)
+	resources := testhelpers.ReadDIMPNDJSON(t, outputFile)
 	assert.Len(t, resources, 2) // Should have 2 resources, skipping empty line
 }
 
 // TestExecuteDIMPStep_OversizedNonBundleResource detects oversized non-Bundle resources
 func TestExecuteDIMPStep_OversizedNonBundleResource(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
+	job := testhelpers.CreateDIMPTestJob(server.URL)
 	job.Config.Services.DIMP.BundleSplitThresholdMB = 1 // Very small threshold
-	logger := createDIMPTestLogger()
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -517,7 +442,7 @@ func TestExecuteDIMPStep_OversizedNonBundleResource(t *testing.T) {
 	require.NoError(t, ferr)
 
 	// Write a large Patient with padding
-	padding := generatePadding(2 * 1024 * 1024) // 2MB padding
+	padding := testhelpers.GeneratePadding(2 * 1024 * 1024) // 2MB padding
 	patientData := map[string]any{
 		"resourceType": "Patient",
 		"id":           "p1",
@@ -530,19 +455,19 @@ func TestExecuteDIMPStep_OversizedNonBundleResource(t *testing.T) {
 	require.NoError(t, ferr)
 	require.NoError(t, f.Close())
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "oversized")
 }
 
 // TestExecuteDIMPStep_BundleCalcSizeError tests error when calculating Bundle size
 func TestExecuteDIMPStep_BundleCalcSizeError(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -557,18 +482,18 @@ func TestExecuteDIMPStep_BundleCalcSizeError(t *testing.T) {
 	require.NoError(t, f.Close())
 
 	// The test should handle this - it shouldn't crash
-	_ = runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	_ = testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 }
 
 // TestExecuteDIMPStep_DefaultBundleThreshold tests default threshold when not configured
 func TestExecuteDIMPStep_DefaultBundleThreshold(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
+	job := testhelpers.CreateDIMPTestJob(server.URL)
 	job.Config.Services.DIMP.BundleSplitThresholdMB = 0 // Will use default 10MB
-	logger := createDIMPTestLogger()
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -587,9 +512,9 @@ func TestExecuteDIMPStep_DefaultBundleThreshold(t *testing.T) {
 			},
 		},
 	}
-	writeDIMPNDJSON(t, inputFile, []map[string]any{bundle})
+	testhelpers.WriteDIMPNDJSON(t, inputFile, []map[string]any{bundle})
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	outputFile := filepath.Join(tmpDir, "dimp", "dimped_bundles.ndjson")
@@ -598,12 +523,12 @@ func TestExecuteDIMPStep_DefaultBundleThreshold(t *testing.T) {
 
 // TestExecuteDIMPStep_GetOrCreateStepExisting tests reusing existing step
 func TestExecuteDIMPStep_GetOrCreateStepExisting(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	// Pre-populate steps with existing DIMP step
 	now := time.Now()
@@ -620,9 +545,9 @@ func TestExecuteDIMPStep_GetOrCreateStepExisting(t *testing.T) {
 
 	inputFile := filepath.Join(importDir, "patients.ndjson")
 	patients := []map[string]any{{"resourceType": "Patient", "id": "p1"}}
-	writeDIMPNDJSON(t, inputFile, patients)
+	testhelpers.WriteDIMPNDJSON(t, inputFile, patients)
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify still only one step
@@ -634,13 +559,13 @@ func TestExecuteDIMPStep_GetOrCreateStepExisting(t *testing.T) {
 
 // TestExecuteDIMPStep_NegativeBundleThreshold tests negative threshold handling
 func TestExecuteDIMPStep_NegativeBundleThreshold(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
+	job := testhelpers.CreateDIMPTestJob(server.URL)
 	job.Config.Services.DIMP.BundleSplitThresholdMB = -5 // Negative, should use default
-	logger := createDIMPTestLogger()
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -652,20 +577,20 @@ func TestExecuteDIMPStep_NegativeBundleThreshold(t *testing.T) {
 		"type":         "collection",
 		"entry":        []any{},
 	}
-	writeDIMPNDJSON(t, inputFile, []map[string]any{bundle})
+	testhelpers.WriteDIMPNDJSON(t, inputFile, []map[string]any{bundle})
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 }
 
 // TestExecuteDIMPStep_AlreadyProcessedFileCountError tests counting resources in existing files
 func TestExecuteDIMPStep_AlreadyProcessedFileCountError(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	pseudonymizedDir := filepath.Join(tmpDir, "dimp")
@@ -677,15 +602,15 @@ func TestExecuteDIMPStep_AlreadyProcessedFileCountError(t *testing.T) {
 		{"resourceType": "Patient", "id": "p1"},
 		{"resourceType": "Patient", "id": "p2"},
 	}
-	writeDIMPNDJSON(t, inputFile, patients)
+	testhelpers.WriteDIMPNDJSON(t, inputFile, patients)
 
 	outputFile := filepath.Join(pseudonymizedDir, "dimped_patients.ndjson")
 	existingData := []map[string]any{
 		{"resourceType": "Patient", "id": "pseudo-p1"},
 	}
-	writeDIMPNDJSON(t, outputFile, existingData)
+	testhelpers.WriteDIMPNDJSON(t, outputFile, existingData)
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 	// Step should complete successfully even if counting fails
 	require.Len(t, job.Steps, 1)
@@ -700,17 +625,17 @@ func TestExecuteDIMPStep_StepErrorRecording(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 
 	inputFile := filepath.Join(importDir, "patients.ndjson")
 	patients := []map[string]any{{"resourceType": "Patient", "id": "p1"}}
-	writeDIMPNDJSON(t, inputFile, patients)
+	testhelpers.WriteDIMPNDJSON(t, inputFile, patients)
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.Error(t, err)
 
 	// Verify step was created and has error recorded
@@ -723,15 +648,15 @@ func TestExecuteDIMPStep_StepErrorRecording(t *testing.T) {
 
 // TestExecuteDIMPStep_FileListingWithoutImportDir tests glob when import dir doesn't exist
 func TestExecuteDIMPStep_FileListingWithoutImportDir(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	// Don't create import directory - glob should return empty
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "no FHIR NDJSON files found")
 }
@@ -739,24 +664,24 @@ func TestExecuteDIMPStep_FileListingWithoutImportDir(t *testing.T) {
 // Additional tests for helper functions and edge cases
 
 func TestExecuteDIMPStep_VeryLargeBundle(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
+	job := testhelpers.CreateDIMPTestJob(server.URL)
 	// Set high threshold so large bundle is processed directly
 	job.Config.Services.DIMP.BundleSplitThresholdMB = 1000
-	logger := createDIMPTestLogger()
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 
 	// Create a large Bundle with many entries
 	inputFile := filepath.Join(importDir, "large_bundle.ndjson")
-	largeBundle := CreateTestBundle(500, 50) // 500 entries of ~50KB each = ~25MB
-	writeDIMPNDJSON(t, inputFile, []map[string]any{largeBundle})
+	largeBundle := testhelpers.CreateTestBundle(500, 50) // 500 entries of ~50KB each = ~25MB
+	testhelpers.WriteDIMPNDJSON(t, inputFile, []map[string]any{largeBundle})
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify output file was created
@@ -765,12 +690,12 @@ func TestExecuteDIMPStep_VeryLargeBundle(t *testing.T) {
 }
 
 func TestExecuteDIMPStep_MixedResourceTypes(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -783,27 +708,27 @@ func TestExecuteDIMPStep_MixedResourceTypes(t *testing.T) {
 		{"resourceType": "Condition", "id": "cond1", "code": map[string]any{"text": "Test"}},
 		{"resourceType": "Procedure", "id": "proc1", "code": map[string]any{"text": "Procedure"}},
 	}
-	writeDIMPNDJSON(t, inputFile, resources)
+	testhelpers.WriteDIMPNDJSON(t, inputFile, resources)
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify output file exists and has all resources
 	outputFile := filepath.Join(tmpDir, "dimp", "dimped_mixed.ndjson")
 	assert.FileExists(t, outputFile)
 
-	outputResources := readDIMPNDJSON(t, outputFile)
+	outputResources := testhelpers.ReadDIMPNDJSON(t, outputFile)
 	assert.Len(t, outputResources, 4)
 }
 
 func TestExecuteDIMPStep_BundleWithError(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
+	job := testhelpers.CreateDIMPTestJob(server.URL)
 	job.Config.Services.DIMP.BundleSplitThresholdMB = 100 // Don't split
-	logger := createDIMPTestLogger()
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -830,27 +755,27 @@ func TestExecuteDIMPStep_BundleWithError(t *testing.T) {
 			},
 		},
 	}
-	writeDIMPNDJSON(t, inputFile, []map[string]any{bundle})
+	testhelpers.WriteDIMPNDJSON(t, inputFile, []map[string]any{bundle})
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	outputFile := filepath.Join(tmpDir, "dimp", "dimped_bundles.ndjson")
 	assert.FileExists(t, outputFile)
 
 	// Verify the output is a valid Bundle
-	resources := readDIMPNDJSON(t, outputFile)
+	resources := testhelpers.ReadDIMPNDJSON(t, outputFile)
 	require.Len(t, resources, 1)
 	assert.Equal(t, "Bundle", resources[0]["resourceType"])
 }
 
 func TestExecuteDIMPStep_LargeNumberOfFiles(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -862,10 +787,10 @@ func TestExecuteDIMPStep_LargeNumberOfFiles(t *testing.T) {
 		data := []map[string]any{
 			{"resourceType": "Patient", "id": fmt.Sprintf("p%d", i)},
 		}
-		writeDIMPNDJSON(t, inputFile, data)
+		testhelpers.WriteDIMPNDJSON(t, inputFile, data)
 	}
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify all files were processed
@@ -876,12 +801,12 @@ func TestExecuteDIMPStep_LargeNumberOfFiles(t *testing.T) {
 }
 
 func TestExecuteDIMPStep_SpecialCharactersInFilenames(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -891,9 +816,9 @@ func TestExecuteDIMPStep_SpecialCharactersInFilenames(t *testing.T) {
 	patients := []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	}
-	writeDIMPNDJSON(t, inputFile, patients)
+	testhelpers.WriteDIMPNDJSON(t, inputFile, patients)
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify output file exists
@@ -907,15 +832,15 @@ func TestExecuteDIMPStep_SpecialCharactersInFilenames(t *testing.T) {
 
 // TestExecuteDIMPStep_WithCompression verifies DIMP with compression enabled
 func TestExecuteDIMPStep_WithCompression(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
+	job := testhelpers.CreateDIMPTestJob(server.URL)
 	// Enable compression
 	job.Config.Compression.Enabled = true
 	job.Config.Compression.Level = "default"
-	logger := createDIMPTestLogger()
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	// Create import directory with test file
 	importDir := filepath.Join(tmpDir, "import")
@@ -926,9 +851,9 @@ func TestExecuteDIMPStep_WithCompression(t *testing.T) {
 		{"resourceType": "Patient", "id": "p1", "name": []any{map[string]any{"family": "Smith"}}},
 		{"resourceType": "Patient", "id": "p2", "name": []any{map[string]any{"family": "Jones"}}},
 	}
-	writeDIMPNDJSON(t, inputFile, patients)
+	testhelpers.WriteDIMPNDJSON(t, inputFile, patients)
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify output file was created with compression extension
@@ -946,14 +871,14 @@ func TestExecuteDIMPStep_WithCompression(t *testing.T) {
 
 // TestExecuteDIMPStep_CompressedInput verifies processing compressed input files
 func TestExecuteDIMPStep_CompressedInput(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
+	job := testhelpers.CreateDIMPTestJob(server.URL)
 	// Compression disabled for output
 	job.Config.Compression.Enabled = false
-	logger := createDIMPTestLogger()
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	// Create import directory with compressed test file
 	importDir := filepath.Join(tmpDir, "import")
@@ -976,28 +901,28 @@ func TestExecuteDIMPStep_CompressedInput(t *testing.T) {
 	}
 	require.NoError(t, writer.Close())
 
-	err = runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err = testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify output file was created (uncompressed)
 	outputFile := filepath.Join(tmpDir, "dimp", "dimped_patients.ndjson")
 	assert.FileExists(t, outputFile)
 
-	resources := readDIMPNDJSON(t, outputFile)
+	resources := testhelpers.ReadDIMPNDJSON(t, outputFile)
 	assert.Len(t, resources, 2)
 }
 
 // TestExecuteDIMPStep_CompressedInputToCompressedOutput verifies compressed input -> compressed output
 func TestExecuteDIMPStep_CompressedInputToCompressedOutput(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
+	job := testhelpers.CreateDIMPTestJob(server.URL)
 	// Enable compression for output
 	job.Config.Compression.Enabled = true
 	job.Config.Compression.Level = "default"
-	logger := createDIMPTestLogger()
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	// Create import directory with compressed test file
 	importDir := filepath.Join(tmpDir, "import")
@@ -1019,7 +944,7 @@ func TestExecuteDIMPStep_CompressedInputToCompressedOutput(t *testing.T) {
 	}
 	require.NoError(t, writer.Close())
 
-	err = runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err = testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify output file was created with compression extension
@@ -1037,14 +962,14 @@ func TestExecuteDIMPStep_CompressedInputToCompressedOutput(t *testing.T) {
 
 // TestExecuteDIMPStep_MixedInputFiles verifies processing both compressed and uncompressed inputs
 func TestExecuteDIMPStep_MixedInputFiles(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
+	job := testhelpers.CreateDIMPTestJob(server.URL)
 	job.Config.Compression.Enabled = true
 	job.Config.Compression.Level = "default"
-	logger := createDIMPTestLogger()
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -1062,7 +987,7 @@ func TestExecuteDIMPStep_MixedInputFiles(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, writer.Close())
 
-	err = runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err = testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify both output files were created with compression
@@ -1077,23 +1002,23 @@ func TestExecuteDIMPStep_CompressionAllLevels(t *testing.T) {
 
 	for _, level := range levels {
 		t.Run(level, func(t *testing.T) {
-			server := createMockDIMPServer()
+			server := testhelpers.CreateMockDIMPServer()
 			defer server.Close()
 
 			tmpDir := t.TempDir()
-			job := createDIMPTestJob(server.URL)
+			job := testhelpers.CreateDIMPTestJob(server.URL)
 			job.Config.Compression.Enabled = true
 			job.Config.Compression.Level = level
-			logger := createDIMPTestLogger()
+			logger := testhelpers.CreateDIMPTestLogger()
 
 			importDir := filepath.Join(tmpDir, "import")
 			require.NoError(t, os.MkdirAll(importDir, 0755))
 
 			inputFile := filepath.Join(importDir, "patients.ndjson")
 			patients := []map[string]any{{"resourceType": "Patient", "id": "p1"}}
-			writeDIMPNDJSON(t, inputFile, patients)
+			testhelpers.WriteDIMPNDJSON(t, inputFile, patients)
 
-			err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+			err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 			assert.NoError(t, err, "DIMP should succeed with compression level: %s", level)
 
 			outputFile := filepath.Join(tmpDir, "dimp", "dimped_patients.ndjson.zst")
@@ -1104,12 +1029,12 @@ func TestExecuteDIMPStep_CompressionAllLevels(t *testing.T) {
 
 // TestExecuteDIMPStep_DuplicateFilesError verifies error when duplicate compressed/uncompressed files exist
 func TestExecuteDIMPStep_DuplicateFilesError(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -1126,21 +1051,21 @@ func TestExecuteDIMPStep_DuplicateFilesError(t *testing.T) {
 	require.NoError(t, writer.Close())
 
 	// This should fail due to duplicate files
-	err = runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err = testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "patients.ndjson")
 }
 
 // TestExecuteDIMPStep_ResumeWithCompressedOutput verifies resume with existing compressed output
 func TestExecuteDIMPStep_ResumeWithCompressedOutput(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
+	job := testhelpers.CreateDIMPTestJob(server.URL)
 	job.Config.Compression.Enabled = true
 	job.Config.Compression.Level = "default"
-	logger := createDIMPTestLogger()
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	pseudonymizedDir := filepath.Join(tmpDir, "dimp")
@@ -1150,7 +1075,7 @@ func TestExecuteDIMPStep_ResumeWithCompressedOutput(t *testing.T) {
 	// Create input file
 	inputFile := filepath.Join(importDir, "patients.ndjson")
 	patients := []map[string]any{{"resourceType": "Patient", "id": "p1"}}
-	writeDIMPNDJSON(t, inputFile, patients)
+	testhelpers.WriteDIMPNDJSON(t, inputFile, patients)
 
 	// Pre-create compressed output file to simulate resume
 	outputFile := filepath.Join(pseudonymizedDir, "dimped_patients.ndjson.zst")
@@ -1160,7 +1085,7 @@ func TestExecuteDIMPStep_ResumeWithCompressedOutput(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, writer.Close())
 
-	err = runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err = testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify file still has original content (wasn't reprocessed)
@@ -1185,12 +1110,12 @@ func TestExecuteDIMPStep_StalePartFileRemovalError(t *testing.T) {
 		t.Skip("Skipping permission test when running as root")
 	}
 
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	pseudonymizedDir := filepath.Join(tmpDir, "dimp")
@@ -1200,7 +1125,7 @@ func TestExecuteDIMPStep_StalePartFileRemovalError(t *testing.T) {
 	// Create input file
 	inputFile := filepath.Join(importDir, "patients.ndjson")
 	patients := []map[string]any{{"resourceType": "Patient", "id": "p1"}}
-	writeDIMPNDJSON(t, inputFile, patients)
+	testhelpers.WriteDIMPNDJSON(t, inputFile, patients)
 
 	// Create a stale .part file that will be difficult to remove
 	partFile := filepath.Join(pseudonymizedDir, "dimped_patients.ndjson.part")
@@ -1217,7 +1142,7 @@ func TestExecuteDIMPStep_StalePartFileRemovalError(t *testing.T) {
 
 	// Processing should still continue (error is logged but not fatal)
 	// However, it will fail to create output file due to read-only directory
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	// We expect an error, but it should be about creating the output file, not removing .part
 	assert.Error(t, err)
 }
@@ -1225,12 +1150,12 @@ func TestExecuteDIMPStep_StalePartFileRemovalError(t *testing.T) {
 // TestExecuteDIMPStep_CountResourcesError verifies handling when CountResourcesInFile fails
 // (covers lines 120-122 in dimp.go)
 func TestExecuteDIMPStep_CountResourcesError(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	pseudonymizedDir := filepath.Join(tmpDir, "dimp")
@@ -1240,7 +1165,7 @@ func TestExecuteDIMPStep_CountResourcesError(t *testing.T) {
 	// Create input file
 	inputFile := filepath.Join(importDir, "patients.ndjson")
 	patients := []map[string]any{{"resourceType": "Patient", "id": "p1"}}
-	writeDIMPNDJSON(t, inputFile, patients)
+	testhelpers.WriteDIMPNDJSON(t, inputFile, patients)
 
 	// Create an invalid compressed output file that will fail CountResourcesInFile
 	outputFile := filepath.Join(pseudonymizedDir, "dimped_patients.ndjson.zst")
@@ -1248,7 +1173,7 @@ func TestExecuteDIMPStep_CountResourcesError(t *testing.T) {
 	require.NoError(t, os.WriteFile(outputFile, []byte{0x00, 0x01, 0x02, 0x03}, 0644))
 
 	// Processing should skip this file (already exists)
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	// Should succeed - file is skipped as "already processed"
 	assert.NoError(t, err)
 }
@@ -1260,12 +1185,12 @@ func TestExecuteDIMPStep_ProcessDIMPFileOpenError(t *testing.T) {
 		t.Skip("Skipping permission test when running as root")
 	}
 
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -1273,7 +1198,7 @@ func TestExecuteDIMPStep_ProcessDIMPFileOpenError(t *testing.T) {
 	// Create input file and make it unreadable
 	inputFile := filepath.Join(importDir, "patients.ndjson")
 	patients := []map[string]any{{"resourceType": "Patient", "id": "p1"}}
-	writeDIMPNDJSON(t, inputFile, patients)
+	testhelpers.WriteDIMPNDJSON(t, inputFile, patients)
 	require.NoError(t, os.Chmod(inputFile, 0000))
 
 	// Cleanup
@@ -1281,7 +1206,7 @@ func TestExecuteDIMPStep_ProcessDIMPFileOpenError(t *testing.T) {
 		_ = os.Chmod(inputFile, 0644)
 	}()
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to open")
 }
@@ -1289,12 +1214,12 @@ func TestExecuteDIMPStep_ProcessDIMPFileOpenError(t *testing.T) {
 // TestExecuteDIMPStep_LongLine verifies handling of very long lines in NDJSON
 // This tests the scanner path when a line exceeds default buffer
 func TestExecuteDIMPStep_LongLine(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -1320,7 +1245,7 @@ func TestExecuteDIMPStep_LongLine(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	err = runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err = testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify output file was created
@@ -1330,12 +1255,12 @@ func TestExecuteDIMPStep_LongLine(t *testing.T) {
 
 // TestExecuteDIMPStep_StalePartFileRemoval verifies stale .part file is removed on fresh run
 func TestExecuteDIMPStep_StalePartFileRemoval(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	pseudonymizedDir := filepath.Join(tmpDir, "dimp")
@@ -1345,13 +1270,13 @@ func TestExecuteDIMPStep_StalePartFileRemoval(t *testing.T) {
 	// Create input file
 	inputFile := filepath.Join(importDir, "patients.ndjson")
 	patients := []map[string]any{{"resourceType": "Patient", "id": "p1"}}
-	writeDIMPNDJSON(t, inputFile, patients)
+	testhelpers.WriteDIMPNDJSON(t, inputFile, patients)
 
 	// Create a stale .part file (simulating a previous interrupted run)
 	partFile := filepath.Join(pseudonymizedDir, "dimped_patients.ndjson.part")
 	require.NoError(t, os.WriteFile(partFile, []byte("stale data"), 0644))
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Verify .part file was removed
@@ -1371,18 +1296,18 @@ func TestExecuteDIMPStep_StalePartFileRemoval(t *testing.T) {
 func TestExecuteDIMPStep_NetworkErrorIsTransient(t *testing.T) {
 	tmpDir := t.TempDir()
 	// Use an unreachable URL
-	job := createDIMPTestJob("http://localhost:1")
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob("http://localhost:1")
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	// Create import directory with test file
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 	testFile := filepath.Join(importDir, "Patient.ndjson")
-	writeDIMPNDJSON(t, testFile, []map[string]any{
+	testhelpers.WriteDIMPNDJSON(t, testFile, []map[string]any{
 		{"resourceType": "Patient", "id": "1"},
 	})
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.Error(t, err)
 
 	// Find the DIMP step and verify error type is transient
@@ -1401,7 +1326,7 @@ func TestExecuteDIMPStep_NetworkErrorIsTransient(t *testing.T) {
 // TestExecuteDIMPStep_GlobPatternError tests that glob pattern errors are handled correctly
 // This covers lines 272-274 and 278-279 in dimp.go (findFHIRFiles error paths)
 func TestExecuteDIMPStep_GlobPatternError(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	// Create a temp directory with a name that will cause Glob to fail
@@ -1412,8 +1337,8 @@ func TestExecuteDIMPStep_GlobPatternError(t *testing.T) {
 
 	// Create the job pointing to this bad directory as the "job directory"
 	// The import dir would be badDir/import which contains [
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	// Create "import" directory inside the bad directory
 	importDir := filepath.Join(badDir, "import")
@@ -1421,12 +1346,12 @@ func TestExecuteDIMPStep_GlobPatternError(t *testing.T) {
 
 	// Create a test file
 	testFile := filepath.Join(importDir, "Patient.ndjson")
-	writeDIMPNDJSON(t, testFile, []map[string]any{
+	testhelpers.WriteDIMPNDJSON(t, testFile, []map[string]any{
 		{"resourceType": "Patient", "id": "1"},
 	})
 
 	// Execute with the bad directory path - should fail with glob pattern error
-	err := runPipelineStep(models.StepDIMP, job, badDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, badDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "pattern")
 }
@@ -1441,18 +1366,18 @@ func TestExecuteDIMPStep_400BadRequestIsNonTransient(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob(server.URL)
-	logger := createDIMPTestLogger()
+	job := testhelpers.CreateDIMPTestJob(server.URL)
+	logger := testhelpers.CreateDIMPTestLogger()
 
 	// Create import directory with test file
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 	testFile := filepath.Join(importDir, "Patient.ndjson")
-	writeDIMPNDJSON(t, testFile, []map[string]any{
+	testhelpers.WriteDIMPNDJSON(t, testFile, []map[string]any{
 		{"resourceType": "Patient", "id": "1"},
 	})
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 	assert.Error(t, err)
 
 	// Find the DIMP step and verify error type is non-transient

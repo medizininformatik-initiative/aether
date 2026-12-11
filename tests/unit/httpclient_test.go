@@ -16,6 +16,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 func TestHTTPClient_Do_RetriesOnTimeout(t *testing.T) {
@@ -307,7 +308,7 @@ func TestHTTPClient_Do_ReplaysNonRewindableBodyOnRetry(t *testing.T) {
 	}))
 	defer server.Close()
 
-	httpClient := FastHTTPClient(lib.NewLogger(lib.LogLevelError))
+	httpClient := testhelpers.FastHTTPClient(lib.NewLogger(lib.LogLevelError))
 
 	req, err := http.NewRequest(http.MethodPost, server.URL, io.MultiReader(strings.NewReader(body)))
 	require.NoError(t, err)

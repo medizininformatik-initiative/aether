@@ -13,13 +13,14 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services/servicestest"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // A Bundle entry with whitespace in the input counts, and goes to the
 // flattener, as compact JSON.
 func TestFlatteningStep_CountsCompactSizeOfIndentedResource(t *testing.T) {
-	job, jobDir, inputDir := newBatchingJob(t)
-	indented, err := json.MarshalIndent(linkedBundle(paddedPatient(t, "1", 5000)), "      ", "    ")
+	job, jobDir, inputDir := testhelpers.NewBatchingJob(t)
+	indented, err := json.MarshalIndent(testhelpers.LinkedBundle(testhelpers.PaddedPatient(t, "1", 5000)), "      ", "    ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "bundle.ndjson"), append(indented, '\n'), 0o644))
 
@@ -32,11 +33,11 @@ func TestFlatteningStep_CountsCompactSizeOfIndentedResource(t *testing.T) {
 			return nil, nil
 		},
 	}
-	installFakeFlattener(t, fake)
+	testhelpers.InstallFakeFlattener(t, fake)
 
 	var logBuf strings.Builder
-	stopCapture := captureStdoutForTest(t)
-	err = runPipelineStep(models.StepFlattening, job, jobDir, lib.NewLoggerWithWriter(lib.LogLevelInfo, &logBuf))
+	stopCapture := testhelpers.CaptureStdoutForTest(t)
+	err = testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, lib.NewLoggerWithWriter(lib.LogLevelInfo, &logBuf))
 	stopCapture()
 	require.NoError(t, err)
 

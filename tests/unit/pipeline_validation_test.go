@@ -18,43 +18,8 @@ import (
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
-
-func createValidationTestLogger() *lib.Logger {
-	return lib.NewLogger(lib.LogLevelDebug)
-}
-
-func boolPtr(b bool) *bool { return &b }
-
-func createValidationTestJob(validationURL string) *models.PipelineJob {
-	return &models.PipelineJob{
-		JobID:       "test-validation-job",
-		InputSource: "/tmp/test-input",
-		InputType:   models.InputTypeLocal,
-		Status:      models.JobStatusInProgress,
-		CurrentStep: string(models.StepValidation),
-		CreatedAt:   time.Now(),
-		Steps:       []models.PipelineStep{},
-		Config: models.ProjectConfig{
-			Services: models.ServiceConfig{
-				Validation: models.ValidationConfig{
-					URL:                   validationURL,
-					MaxConcurrentRequests: 2,
-					BundleChunkSizeMB:     10,
-					FailOnError:           boolPtr(false),
-				},
-			},
-			Pipeline: models.PipelineConfig{
-				EnabledSteps: []models.StepName{models.StepLocalImport, models.StepValidation},
-			},
-			Retry: models.RetryConfig{
-				MaxAttempts:      1,
-				InitialBackoffMs: 100,
-				MaxBackoffMs:     1000,
-			},
-		},
-	}
-}
 
 // createMockBundleValidationServer creates a mock server that expects Bundle input.
 // When allValid is true, it returns an OperationOutcome with only informational issues.
@@ -104,22 +69,6 @@ func createMockBundleValidationServer(allValid bool) *httptest.Server {
 	}))
 }
 
-func writeValidationNDJSON(t *testing.T, filename string, data []map[string]any) {
-	t.Helper()
-	f, err := os.Create(filename)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, f.Close()) }()
-
-	for _, item := range data {
-		bytes, err := json.Marshal(item)
-		require.NoError(t, err)
-		_, err = f.Write(bytes)
-		require.NoError(t, err)
-		_, err = f.WriteString("\n")
-		require.NoError(t, err)
-	}
-}
-
 func readValidationNDJSON(t *testing.T, filename string) []map[string]any {
 	t.Helper()
 	bytes, err := os.ReadFile(filename)
@@ -140,21 +89,21 @@ func readValidationNDJSON(t *testing.T, filename string) []map[string]any {
 // TestExecuteValidationStep_DisabledStep verifies that step is skipped if not enabled
 func TestExecuteValidationStep_DisabledStep(t *testing.T) {
 	tmpDir := t.TempDir()
-	job := createValidationTestJob("")
+	job := testhelpers.CreateValidationTestJob("")
 	job.Config.Pipeline.EnabledSteps = []models.StepName{} // not enabled
-	logger := createValidationTestLogger()
+	logger := testhelpers.CreateValidationTestLogger()
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.NoError(t, err)
 }
 
 // TestExecuteValidationStep_MissingURL verifies error when URL not configured
 func TestExecuteValidationStep_MissingURL(t *testing.T) {
 	tmpDir := t.TempDir()
-	job := createValidationTestJob("") // empty URL
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob("") // empty URL
+	logger := testhelpers.CreateValidationTestLogger()
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "validation service URL not configured")
 }
@@ -165,12 +114,12 @@ func TestExecuteValidationStep_NoFilesFound(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "import"), 0755))
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "no FHIR NDJSON files found")
 }
@@ -182,8 +131,8 @@ func TestExecuteValidationStep_AllValid(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -192,10 +141,10 @@ func TestExecuteValidationStep_AllValid(t *testing.T) {
 		{"resourceType": "Patient", "id": "p1"},
 		{"resourceType": "Patient", "id": "p2"},
 	}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), patients)
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), patients)
 
-	stopCapture := captureStdoutForTest(t)
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	stopCapture := testhelpers.CaptureStdoutForTest(t)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	stdout := stopCapture()
 	assert.NoError(t, err)
 	assert.Contains(t, stdout, "✓ Patient.ndjson (2 resources, all valid)")
@@ -216,8 +165,8 @@ func TestExecuteValidationStep_SomeInvalid(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -225,10 +174,10 @@ func TestExecuteValidationStep_SomeInvalid(t *testing.T) {
 	resources := []map[string]any{
 		{"resourceType": "Condition", "id": "c1"},
 	}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Condition.ndjson"), resources)
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Condition.ndjson"), resources)
 
-	stopCapture := captureStdoutForTest(t)
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	stopCapture := testhelpers.CaptureStdoutForTest(t)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	stdout := stopCapture()
 	assert.NoError(t, err, "validation findings should not fail the pipeline")
 	assert.Contains(t, stdout, "⚠ Condition.ndjson (1 resources in 1 chunk(s) with errors)")
@@ -278,9 +227,9 @@ func TestExecuteValidationStep_BundleChunking(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
+	job := testhelpers.CreateValidationTestJob(server.URL)
 	job.Config.Services.Validation.BundleChunkSizeMB = 0
-	logger := createValidationTestLogger()
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -294,9 +243,9 @@ func TestExecuteValidationStep_BundleChunking(t *testing.T) {
 			"name":         []map[string]any{{"family": "TestFamily", "given": []string{"TestGiven"}}},
 		})
 	}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), resources)
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), resources)
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// With default 10MB chunk size all 20 tiny resources fit in 1 chunk
@@ -309,24 +258,24 @@ func TestExecuteValidationStep_ResumesProcessing(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 
 	patients := []map[string]any{{"resourceType": "Patient", "id": "p1"}}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), patients)
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), patients)
 
 	observations := []map[string]any{{"resourceType": "Observation", "id": "o1"}}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Observation.ndjson"), observations)
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Observation.ndjson"), observations)
 
 	// Pre-create the Patient report (simulating previous run — empty file = all valid)
 	validationDir := filepath.Join(tmpDir, "validation")
 	require.NoError(t, os.MkdirAll(validationDir, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(validationDir, "Patient.validation.ndjson"), []byte{}, 0644))
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Both reports should exist
@@ -365,9 +314,9 @@ func TestExecuteValidationStep_ConcurrencyRespected(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
+	job := testhelpers.CreateValidationTestJob(server.URL)
 	job.Config.Services.Validation.MaxConcurrentRequests = 2
-	logger := createValidationTestLogger()
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -375,10 +324,10 @@ func TestExecuteValidationStep_ConcurrencyRespected(t *testing.T) {
 	// Create multiple files so there are multiple chunks to validate concurrently
 	for i := 0; i < 5; i++ {
 		resources := []map[string]any{{"resourceType": "Patient", "id": fmt.Sprintf("p%d", i)}}
-		writeValidationNDJSON(t, filepath.Join(importDir, fmt.Sprintf("Patient%d.ndjson", i)), resources)
+		testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, fmt.Sprintf("Patient%d.ndjson", i)), resources)
 	}
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	assert.LessOrEqual(t, maxConcurrent.Load(), int32(2), "concurrent requests should not exceed MaxConcurrentRequests")
@@ -393,16 +342,16 @@ func TestExecuteValidationStep_HTTPError(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 
 	resources := []map[string]any{{"resourceType": "Patient", "id": "p1"}}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), resources)
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), resources)
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to validate")
 }
@@ -419,19 +368,19 @@ func TestValidationStep_UsesConfiguredTimeout(t *testing.T) {
 	defer close(release)
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
+	job := testhelpers.CreateValidationTestJob(server.URL)
 	job.Config.Services.Validation.Timeout = 50 * time.Millisecond
 	job.Config.Retry.MaxAttempts = 1
-	logger := createValidationTestLogger()
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
 	start := time.Now()
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to validate")
 	assert.Less(t, time.Since(start), 5*time.Second,
@@ -444,17 +393,17 @@ func runValidationWithRetries(t *testing.T, handler http.HandlerFunc, timeout ti
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
+	job := testhelpers.CreateValidationTestJob(server.URL)
 	job.Config.Services.Validation.Timeout = timeout
 	job.Config.Retry = models.RetryConfig{MaxAttempts: 3, InitialBackoffMs: 1, MaxBackoffMs: 1}
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
-	return runPipelineStep(models.StepValidation, job, tmpDir, createValidationTestLogger())
+	return testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, testhelpers.CreateValidationTestLogger())
 }
 
 func TestValidationStep_DoesNotRetryTimedOutRequest(t *testing.T) {
@@ -503,20 +452,20 @@ func TestExecuteValidationStep_MultipleFiles(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
-	writeValidationNDJSON(t, filepath.Join(importDir, "Condition.ndjson"), []map[string]any{
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Condition.ndjson"), []map[string]any{
 		{"resourceType": "Condition", "id": "c1"},
 	})
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	assert.FileExists(t, filepath.Join(tmpDir, "validation", "Patient.validation.ndjson"))
@@ -529,17 +478,17 @@ func TestExecuteValidationStep_StepStatusTracking(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	require.NoError(t, err)
 
 	var validationStep *models.PipelineStep
@@ -563,8 +512,8 @@ func TestExecuteValidationStep_EmptyLinesInNDJSON(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -578,7 +527,7 @@ func TestExecuteValidationStep_EmptyLinesInNDJSON(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile(filepath.Join(importDir, "Patient.ndjson"), []byte(content), 0644))
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.NoError(t, err)
 }
 
@@ -588,8 +537,8 @@ func TestExecuteValidationStep_InvalidJSON(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -599,7 +548,7 @@ not-valid-json{{{
 `
 	require.NoError(t, os.WriteFile(filepath.Join(importDir, "Patient.ndjson"), []byte(content), 0644))
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to validate")
 	assert.Contains(t, err.Error(), "failed to parse resource 2", "the error should name the malformed line")
@@ -611,8 +560,8 @@ func TestExecuteValidationStep_EmptyFile(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -620,7 +569,7 @@ func TestExecuteValidationStep_EmptyFile(t *testing.T) {
 	// Write an empty NDJSON file
 	require.NoError(t, os.WriteFile(filepath.Join(importDir, "Empty.ndjson"), []byte(""), 0644))
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// Report should exist (empty — created for resumption tracking)
@@ -634,17 +583,17 @@ func TestExecuteValidationStep_DefaultConcurrency(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
+	job := testhelpers.CreateValidationTestJob(server.URL)
 	job.Config.Services.Validation.MaxConcurrentRequests = 0 // should default to 4
-	logger := createValidationTestLogger()
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.NoError(t, err)
 }
 
@@ -655,12 +604,12 @@ func TestExecuteValidationStep_StaleTempFileCleanup(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
@@ -670,7 +619,7 @@ func TestExecuteValidationStep_StaleTempFileCleanup(t *testing.T) {
 	staleTempFile := filepath.Join(validationDir, ".OldFile.validation.ndjson.tmp.3f2a1b8c-5d4e-4a7b-9c1d-2e3f4a5b6c7d")
 	require.NoError(t, os.WriteFile(staleTempFile, []byte("stale"), 0644))
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	assert.NoFileExists(t, staleTempFile, "the stale temporary file should be cleaned up")
@@ -683,8 +632,8 @@ func TestExecuteValidationStep_ErrorOutcomesHaveExpression(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -693,9 +642,9 @@ func TestExecuteValidationStep_ErrorOutcomesHaveExpression(t *testing.T) {
 		{"resourceType": "Patient", "id": "p1"},
 		{"resourceType": "Patient", "id": "p2"},
 	}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), resources)
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), resources)
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.NoError(t, err, "validation findings should not fail the pipeline")
 
 	reportFile := filepath.Join(tmpDir, "validation", "Patient.validation.ndjson")
@@ -733,10 +682,10 @@ func TestExecuteValidationStep_FirstErrBailsEarlyFromChunkLoop(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
+	job := testhelpers.CreateValidationTestJob(server.URL)
 	job.Config.Services.Validation.BundleChunkSizeMB = 1
 	job.Config.Services.Validation.MaxConcurrentRequests = 1
-	logger := createValidationTestLogger()
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -750,9 +699,9 @@ func TestExecuteValidationStep_FirstErrBailsEarlyFromChunkLoop(t *testing.T) {
 			"text":         map[string]any{"div": strings.Repeat("a", 400_000)},
 		})
 	}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), resources)
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), resources)
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.Error(t, err)
 
 	// Not all chunks should be dispatched — firstErr should bail early
@@ -779,9 +728,9 @@ func TestExecuteValidationStep_OversizedResource(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
+	job := testhelpers.CreateValidationTestJob(server.URL)
 	job.Config.Services.Validation.BundleChunkSizeMB = 1 // 1MB threshold
-	logger := createValidationTestLogger()
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -793,9 +742,9 @@ func TestExecuteValidationStep_OversizedResource(t *testing.T) {
 		{"resourceType": "Patient", "id": "big1", "text": map[string]any{"div": bigText}},
 		{"resourceType": "Patient", "id": "small2"},
 	}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), resources)
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), resources)
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	// At least 2 bundles: one for the oversized resource, one for the normal resources
@@ -807,17 +756,17 @@ func TestExecuteValidationStep_OversizedResource(t *testing.T) {
 func TestExecuteValidationStep_ConnectionRefused(t *testing.T) {
 	tmpDir := t.TempDir()
 	// Port 59999 should have no listener, causing connection refused
-	job := createValidationTestJob("http://localhost:59999")
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob("http://localhost:59999")
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to validate")
 }
@@ -833,17 +782,17 @@ func TestExecuteValidationStep_ValidationServiceReturns400(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to validate")
 }
@@ -867,8 +816,8 @@ func TestExecuteValidationStep_BundleEntriesHaveFullURL(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -877,9 +826,9 @@ func TestExecuteValidationStep_BundleEntriesHaveFullURL(t *testing.T) {
 		{"resourceType": "Patient", "id": "p1"},
 		{"resourceType": "Condition", "id": "c1"},
 	}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Test.ndjson"), resources)
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Test.ndjson"), resources)
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	require.NoError(t, err)
 
 	entries, ok := receivedBundle["entry"].([]any)
@@ -904,9 +853,9 @@ func TestExecuteValidationStep_FailOnError_StopsPipeline(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	job.Config.Services.Validation.FailOnError = boolPtr(true)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	job.Config.Services.Validation.FailOnError = testhelpers.BoolPtr(true)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -914,9 +863,9 @@ func TestExecuteValidationStep_FailOnError_StopsPipeline(t *testing.T) {
 	resources := []map[string]any{
 		{"resourceType": "Condition", "id": "c1"},
 	}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Condition.ndjson"), resources)
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Condition.ndjson"), resources)
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	require.Error(t, err, "should return error when FailOnError is true and validation finds errors")
 	assert.Contains(t, err.Error(), "fail_on_error")
 
@@ -940,9 +889,9 @@ func TestExecuteValidationStep_FailOnError_ContinuesWhenNoErrors(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	job.Config.Services.Validation.FailOnError = boolPtr(true)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	job.Config.Services.Validation.FailOnError = testhelpers.BoolPtr(true)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -951,9 +900,9 @@ func TestExecuteValidationStep_FailOnError_ContinuesWhenNoErrors(t *testing.T) {
 		{"resourceType": "Patient", "id": "p1"},
 		{"resourceType": "Patient", "id": "p2"},
 	}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), resources)
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), resources)
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.NoError(t, err, "should not error when FailOnError is true but no validation errors found")
 }
 
@@ -980,10 +929,10 @@ func TestExecuteValidationStep_ChunkValidationHTTPError(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
+	job := testhelpers.CreateValidationTestJob(server.URL)
 	job.Config.Services.Validation.BundleChunkSizeMB = 1
 	job.Config.Services.Validation.MaxConcurrentRequests = 1 // serialize to ensure deterministic order
-	logger := createValidationTestLogger()
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -997,9 +946,9 @@ func TestExecuteValidationStep_ChunkValidationHTTPError(t *testing.T) {
 			"text":         map[string]any{"div": strings.Repeat("a", 300_000)},
 		})
 	}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), resources)
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), resources)
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to validate")
 }
@@ -1025,8 +974,8 @@ func TestExecuteValidationStep_InnerBundleEntriesGetFullURL(t *testing.T) {
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -1050,9 +999,9 @@ func TestExecuteValidationStep_InnerBundleEntriesGetFullURL(t *testing.T) {
 			},
 		},
 	}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Bundles.ndjson"), []map[string]any{transactionBundle})
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Bundles.ndjson"), []map[string]any{transactionBundle})
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	require.NoError(t, err)
 
 	// The outer collection Bundle wraps the transaction Bundle as a single entry
@@ -1103,8 +1052,8 @@ func TestExecuteValidationStep_InnerBundleEntryWithEmptyRequestURLUsesResourceRe
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -1119,9 +1068,9 @@ func TestExecuteValidationStep_InnerBundleEntryWithEmptyRequestURLUsesResourceRe
 			},
 		},
 	}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Bundles.ndjson"), []map[string]any{bundle})
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Bundles.ndjson"), []map[string]any{bundle})
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	require.NoError(t, err)
 
 	outerEntry := receivedBundle["entry"].([]any)[0].(map[string]any)
@@ -1150,8 +1099,8 @@ func TestExecuteValidationStep_InnerBundlePreservesExistingFullURL(t *testing.T)
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
-	logger := createValidationTestLogger()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	logger := testhelpers.CreateValidationTestLogger()
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
@@ -1167,9 +1116,9 @@ func TestExecuteValidationStep_InnerBundlePreservesExistingFullURL(t *testing.T)
 			},
 		},
 	}
-	writeValidationNDJSON(t, filepath.Join(importDir, "Bundles.ndjson"), []map[string]any{bundleWithFullURLs})
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Bundles.ndjson"), []map[string]any{bundleWithFullURLs})
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	require.NoError(t, err)
 
 	outerEntries := receivedBundle["entry"].([]any)
@@ -1189,13 +1138,13 @@ func TestExecuteValidationStep_UnremovableStaleTempEntryDoesNotFailStep(t *testi
 	defer server.Close()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob(server.URL)
+	job := testhelpers.CreateValidationTestJob(server.URL)
 	var logs bytes.Buffer
 	logger := lib.NewLoggerWithWriter(lib.LogLevelDebug, &logs)
 
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
@@ -1206,7 +1155,7 @@ func TestExecuteValidationStep_UnremovableStaleTempEntryDoesNotFailStep(t *testi
 	require.NoError(t, os.MkdirAll(stale, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(stale, "child"), []byte("x"), 0644))
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
 	assert.NoError(t, err)
 
 	assert.FileExists(t, filepath.Join(validationDir, "Patient.validation.ndjson"))

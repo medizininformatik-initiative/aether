@@ -9,16 +9,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/medizininformatik-initiative/aether/internal/send"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 func TestFindCSVFiles_FiltersCaseInsensitiveRecursiveAndSorted(t *testing.T) {
 	dir := t.TempDir()
-	writeSendFile(t, filepath.Join(dir, "b.csv"), "x")
-	writeSendFile(t, filepath.Join(dir, "A.CSV"), "x")
-	writeSendFile(t, filepath.Join(dir, "sub", "deep", "c.Csv"), "x")
-	writeSendFile(t, filepath.Join(dir, "notes.txt"), "x")
-	writeSendFile(t, filepath.Join(dir, "data.ndjson"), "x")
-	writeSendFile(t, filepath.Join(dir, "csv"), "x")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "b.csv"), "x")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "A.CSV"), "x")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "sub", "deep", "c.Csv"), "x")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "notes.txt"), "x")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "data.ndjson"), "x")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "csv"), "x")
 
 	files, err := send.FindCSVFiles(dir)
 	require.NoError(t, err)
@@ -34,7 +35,7 @@ func TestFindCSVFiles_FiltersCaseInsensitiveRecursiveAndSorted(t *testing.T) {
 
 func TestFindCSVFiles_FollowsSymlinkedCSVFile(t *testing.T) {
 	dir := t.TempDir()
-	writeSendFile(t, filepath.Join(dir, "real.csv"), "x")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "real.csv"), "x")
 	require.NoError(t, os.Symlink(filepath.Join(dir, "real.csv"), filepath.Join(dir, "link.csv")))
 
 	files, err := send.FindCSVFiles(dir)
@@ -47,7 +48,7 @@ func TestFindCSVFiles_FollowsSymlinkedCSVFile(t *testing.T) {
 
 func TestFindCSVFiles_SymlinkLoopIsError(t *testing.T) {
 	dir := t.TempDir()
-	writeSendFile(t, filepath.Join(dir, "sub", "a.csv"), "x")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "sub", "a.csv"), "x")
 	require.NoError(t, os.Symlink(dir, filepath.Join(dir, "sub", "back")))
 
 	_, err := send.FindCSVFiles(dir)
@@ -58,7 +59,7 @@ func TestFindCSVFiles_SymlinkLoopIsError(t *testing.T) {
 
 func TestFindCSVFiles_DanglingSymlinkIsError(t *testing.T) {
 	dir := t.TempDir()
-	writeSendFile(t, filepath.Join(dir, "a.csv"), "x")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "a.csv"), "x")
 	require.NoError(t, os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, "gone")))
 
 	_, err := send.FindCSVFiles(dir)
@@ -69,7 +70,7 @@ func TestFindCSVFiles_DanglingSymlinkIsError(t *testing.T) {
 
 func TestFindCSVFiles_NoCSVFilesIsError(t *testing.T) {
 	dir := t.TempDir()
-	writeSendFile(t, filepath.Join(dir, "notes.txt"), "x")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "notes.txt"), "x")
 
 	_, err := send.FindCSVFiles(dir)
 
@@ -80,7 +81,7 @@ func TestFindCSVFiles_NoCSVFilesIsError(t *testing.T) {
 func TestFindCSVFiles_MissingOrNonDirectoryIsError(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "a.csv")
-	writeSendFile(t, file, "x")
+	testhelpers.WriteSendFile(t, file, "x")
 
 	_, err := send.FindCSVFiles(filepath.Join(dir, "absent"))
 	require.Error(t, err)
@@ -101,7 +102,7 @@ func snapshotOf(t *testing.T, dir string) send.Source {
 
 func TestSnapshotSource_RecordsSizeAndSHA256(t *testing.T) {
 	dir := t.TempDir()
-	writeSendFile(t, filepath.Join(dir, "a.csv"), "abc")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "a.csv"), "abc")
 
 	src := snapshotOf(t, dir)
 
@@ -117,8 +118,8 @@ func TestSnapshotSource_RecordsSizeAndSHA256(t *testing.T) {
 
 func TestSourceCompare(t *testing.T) {
 	dir := t.TempDir()
-	writeSendFile(t, filepath.Join(dir, "a.csv"), "abc")
-	writeSendFile(t, filepath.Join(dir, "b.csv"), "def")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "a.csv"), "abc")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "b.csv"), "def")
 	stored := snapshotOf(t, dir)
 
 	t.Run("equal", func(t *testing.T) {
@@ -133,8 +134,8 @@ func TestSourceCompare(t *testing.T) {
 
 	t.Run("hash change", func(t *testing.T) {
 		other := t.TempDir()
-		writeSendFile(t, filepath.Join(other, "a.csv"), "abX")
-		writeSendFile(t, filepath.Join(other, "b.csv"), "def")
+		testhelpers.WriteSendFile(t, filepath.Join(other, "a.csv"), "abX")
+		testhelpers.WriteSendFile(t, filepath.Join(other, "b.csv"), "def")
 		cur := snapshotOf(t, other)
 		cur.Dir = stored.Dir
 		err := stored.Compare(cur)
@@ -145,8 +146,8 @@ func TestSourceCompare(t *testing.T) {
 
 	t.Run("size change", func(t *testing.T) {
 		other := t.TempDir()
-		writeSendFile(t, filepath.Join(other, "a.csv"), "abcd")
-		writeSendFile(t, filepath.Join(other, "b.csv"), "def")
+		testhelpers.WriteSendFile(t, filepath.Join(other, "a.csv"), "abcd")
+		testhelpers.WriteSendFile(t, filepath.Join(other, "b.csv"), "def")
 		cur := snapshotOf(t, other)
 		cur.Dir = stored.Dir
 		err := stored.Compare(cur)
@@ -157,8 +158,8 @@ func TestSourceCompare(t *testing.T) {
 
 	t.Run("added and removed", func(t *testing.T) {
 		other := t.TempDir()
-		writeSendFile(t, filepath.Join(other, "a.csv"), "abc")
-		writeSendFile(t, filepath.Join(other, "c.csv"), "ghi")
+		testhelpers.WriteSendFile(t, filepath.Join(other, "a.csv"), "abc")
+		testhelpers.WriteSendFile(t, filepath.Join(other, "c.csv"), "ghi")
 		cur := snapshotOf(t, other)
 		cur.Dir = stored.Dir
 		err := stored.Compare(cur)
@@ -178,7 +179,7 @@ func TestSourceCompare(t *testing.T) {
 
 func TestSourcePersistence_RoundTripAndAtomic(t *testing.T) {
 	dir := t.TempDir()
-	writeSendFile(t, filepath.Join(dir, "a.csv"), "abc")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "a.csv"), "abc")
 	src := snapshotOf(t, dir)
 	src.Completed = true
 	path := filepath.Join(t.TempDir(), "source.json")
@@ -219,7 +220,7 @@ func TestSaveSource_PathIsDirectoryIsErrorAndLeavesNoTempFile(t *testing.T) {
 
 func TestLoadSource_InvalidJSONIsError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "source.json")
-	writeSendFile(t, path, "not json")
+	testhelpers.WriteSendFile(t, path, "not json")
 
 	_, err := send.LoadSource(path)
 
@@ -238,7 +239,7 @@ func TestSnapshotSource_UnreadableFileIsError(t *testing.T) {
 
 func TestFindCSVFiles_UnreadableSubdirectoryIsError(t *testing.T) {
 	dir := t.TempDir()
-	writeSendFile(t, filepath.Join(dir, "a.csv"), "x")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "a.csv"), "x")
 	locked := filepath.Join(dir, "locked")
 	require.NoError(t, os.Mkdir(locked, 0o755))
 	require.NoError(t, os.Chmod(locked, 0o000))
@@ -255,7 +256,7 @@ func TestFindCSVFiles_UnreadableSubdirectoryIsError(t *testing.T) {
 
 func TestFindCSVFiles_FollowsSymlinkedRoot(t *testing.T) {
 	target := t.TempDir()
-	writeSendFile(t, filepath.Join(target, "a.csv"), "x")
+	testhelpers.WriteSendFile(t, filepath.Join(target, "a.csv"), "x")
 	link := filepath.Join(t.TempDir(), "csv")
 	require.NoError(t, os.Symlink(target, link))
 
@@ -268,9 +269,9 @@ func TestFindCSVFiles_FollowsSymlinkedRoot(t *testing.T) {
 
 func TestFindCSVFiles_FollowsSymlinkedSubdirectory(t *testing.T) {
 	archive := t.TempDir()
-	writeSendFile(t, filepath.Join(archive, "a.csv"), "x")
+	testhelpers.WriteSendFile(t, filepath.Join(archive, "a.csv"), "x")
 	dir := t.TempDir()
-	writeSendFile(t, filepath.Join(dir, "b.csv"), "x")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "b.csv"), "x")
 	require.NoError(t, os.Symlink(archive, filepath.Join(dir, "2024")))
 
 	files, err := send.FindCSVFiles(dir)
@@ -296,8 +297,8 @@ func TestSnapshotSource_ReadErrorIsError(t *testing.T) {
 
 func TestSource_WithHashes_SetsHashOfEachFileFromSnapshot(t *testing.T) {
 	dir := t.TempDir()
-	writeSendFile(t, filepath.Join(dir, "a.csv"), "a\n")
-	writeSendFile(t, filepath.Join(dir, "b.csv"), "b\n")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "a.csv"), "a\n")
+	testhelpers.WriteSendFile(t, filepath.Join(dir, "b.csv"), "b\n")
 	files, err := send.FindCSVFiles(dir)
 	require.NoError(t, err)
 	snapshot, err := send.SnapshotSource(dir, files)
@@ -308,7 +309,7 @@ func TestSource_WithHashes_SetsHashOfEachFileFromSnapshot(t *testing.T) {
 	require.Len(t, hashed, 2)
 	for i, file := range hashed {
 		assert.Equal(t, files[i].Path, file.Path)
-		assert.Equal(t, rawSHA256(t, file.Path), file.SHA256, file.Name)
+		assert.Equal(t, testhelpers.RawSHA256(t, file.Path), file.SHA256, file.Name)
 	}
 	assert.Empty(t, files[0].SHA256, "the input stays unchanged")
 }

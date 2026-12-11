@@ -1,7 +1,6 @@
 package unit
 
 import (
-	"encoding/json"
 	"os"
 	"testing"
 
@@ -9,23 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/medizininformatik-initiative/aether/internal/lib/crtdl"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
-
-// mutateCRTDLBytes loads the valid fixture, applies the mutation, and
-// returns the result as JSON bytes.
-func mutateCRTDLBytes(t *testing.T, mutate func(doc map[string]any)) []byte {
-	t.Helper()
-	data, err := os.ReadFile(validCRTDLFixture)
-	require.NoError(t, err)
-
-	var doc map[string]any
-	require.NoError(t, json.Unmarshal(data, &doc))
-	mutate(doc)
-
-	mutated, err := json.Marshal(doc)
-	require.NoError(t, err)
-	return mutated
-}
 
 // findingCodes collects the codes of all findings in a result.
 func findingCodes(result *crtdl.Result) []string {
@@ -37,7 +21,7 @@ func findingCodes(result *crtdl.Result) []string {
 }
 
 func TestValidateAcceptsValidDocument(t *testing.T) {
-	data, err := os.ReadFile(validCRTDLFixture)
+	data, err := os.ReadFile(testhelpers.ValidCRTDLFixture)
 	require.NoError(t, err)
 
 	result := crtdl.Validate(data)
@@ -56,7 +40,7 @@ func TestValidateRejectsMalformedJSON(t *testing.T) {
 }
 
 func TestValidateRejectsDuplicateGroupID(t *testing.T) {
-	data := mutateCRTDLBytes(t, func(doc map[string]any) {
+	data := testhelpers.MutateCRTDLBytes(t, func(doc map[string]any) {
 		extraction := doc["dataExtraction"].(map[string]any)
 		groups := extraction["attributeGroups"].([]any)
 		extraction["attributeGroups"] = append(groups, groups[0])
@@ -78,7 +62,7 @@ func TestValidateRejectsDuplicateGroupID(t *testing.T) {
 }
 
 func TestValidateRejectsDateFilterEndBeforeStart(t *testing.T) {
-	data := mutateCRTDLBytes(t, func(doc map[string]any) {
+	data := testhelpers.MutateCRTDLBytes(t, func(doc map[string]any) {
 		groups := doc["dataExtraction"].(map[string]any)["attributeGroups"].([]any)
 		filters := groups[0].(map[string]any)["filter"].([]any)
 		for _, f := range filters {

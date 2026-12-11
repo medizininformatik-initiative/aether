@@ -16,6 +16,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
 	"github.com/medizininformatik-initiative/aether/internal/testsupport/mocktorch"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // submitJob kicks off an extraction on the mock and returns the job id.
@@ -303,7 +304,7 @@ func TestMockTORCH_PassesCapabilityStatementCheck(t *testing.T) {
 	srv := newMock(t, mocktorch.Config{CohortSize: 1})
 	var logs bytes.Buffer
 	logger := lib.NewLoggerWithWriter(lib.LogLevelInfo, &logs)
-	client := capabilityClient(models.TORCHConfig{BaseURL: srv.URL}, logger)
+	client := testhelpers.CapabilityClient(models.TORCHConfig{BaseURL: srv.URL}, logger)
 
 	require.NoError(t, client.CheckCapabilityStatement())
 	assert.NotContains(t, logs.String(), "WARN")

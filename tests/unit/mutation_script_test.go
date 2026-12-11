@@ -261,7 +261,41 @@ func TestMutationDiffRunsGremlinsAgainstTheReference(t *testing.T) {
 	args := stub.read(t, stub.argsFile)
 	require.Contains(t, args, "unleash")
 	require.Contains(t, args, "--diff\nbase\n")
-	require.NotContains(t, args, "--exclude-files")
+	require.NotContains(t, args, "--exclude-files\n^")
+}
+
+// Test support code is test code. It has no tests of its own, so its mutants
+// are not a measure of the quality of the tests.
+func TestMutationDiffSkipsWhenOnlyTestSupportChanged(t *testing.T) {
+	repo := newDiffRepo(t, map[string]string{"internal/testsupport/helpers/helpers.go": "package helpers\n"})
+	stub := stubGremlins(t)
+
+	cmd := exec.Command(mutationScript(t), "diff")
+	cmd.Dir = repo
+	cmd.Env = mutationEnv(t, stub.binDir, "MUTATION_REF=base", "MUTATION_TMPDIR="+t.TempDir())
+
+	out, err := cmd.CombinedOutput()
+
+	require.NoError(t, err, string(out))
+	require.Contains(t, string(out), "No Go file in ./internal differs from base")
+	require.NoFileExists(t, stub.argsFile)
+}
+
+func TestMutationRunExcludesTestSupportFromGremlins(t *testing.T) {
+	repo := newDiffRepo(t, map[string]string{
+		"internal/lib/add.go":                     "package lib\n",
+		"internal/testsupport/helpers/helpers.go": "package helpers\n",
+	})
+	stub := stubGremlins(t)
+
+	cmd := exec.Command(mutationScript(t), "diff")
+	cmd.Dir = repo
+	cmd.Env = mutationEnv(t, stub.binDir, "MUTATION_REF=base", "MUTATION_TMPDIR="+t.TempDir())
+
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	require.Contains(t, stub.read(t, stub.argsFile), "--exclude-files\n(^|/)testsupport/\n")
 }
 
 // gremlins compares the paths of the diff, which start at the module root, with

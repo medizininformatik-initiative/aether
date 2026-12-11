@@ -70,6 +70,7 @@ go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
   (default `origin/main`). If no Go source file in `PKG` differs, it stops at
   once with success. Test files do not count.
 - If gremlins finds no mutants, the run fails.
+- gremlins mutates no file below a `testsupport` directory. That code is test code.
 - The run fails when the test efficacy is not above `threshold.efficacy` in
   `.gremlins.yaml`. Efficacy is killed mutants divided by killed plus lived
   mutants. In diff mode, a run passes when no mutant on the changed lines has a

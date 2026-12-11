@@ -11,6 +11,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // saveJobAs writes a copy of the job under another job ID into its jobs directory.
@@ -23,14 +24,14 @@ func saveJobAs(t *testing.T, job *models.PipelineJob, jobID string) *models.Pipe
 }
 
 func TestUnattendedExtractions_ReturnsStoppedJobWithHandle(t *testing.T) {
-	job := persistTORCHExtractionJob(t, "http://torch.invalid")
+	job := testhelpers.PersistTORCHExtractionJob(t, "http://torch.invalid")
 	job.Status = models.JobStatusStopped
 	require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
 
 	got, err := pipeline.UnattendedExtractions(job.Config.JobsDir)
 
 	require.NoError(t, err)
-	assert.Equal(t, []pipeline.UnattendedExtraction{{JobID: job.JobID, TORCHJobID: cancelTestTORCHJobID}}, got)
+	assert.Equal(t, []pipeline.UnattendedExtraction{{JobID: job.JobID, TORCHJobID: testhelpers.CancelTestTORCHJobID}}, got)
 }
 
 func TestUnattendedExtractions_SkipsJobsWithoutRunningTORCHJob(t *testing.T) {
@@ -47,7 +48,7 @@ func TestUnattendedExtractions_SkipsJobsWithoutRunningTORCHJob(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			job := persistTORCHExtractionJob(t, "http://torch.invalid")
+			job := testhelpers.PersistTORCHExtractionJob(t, "http://torch.invalid")
 			job.Status = models.JobStatusStopped
 			tt.modify(job)
 			require.NoError(t, services.SaveJobState(job.Config.JobsDir, job))
@@ -61,11 +62,11 @@ func TestUnattendedExtractions_SkipsJobsWithoutRunningTORCHJob(t *testing.T) {
 }
 
 func TestUnattendedExtractions_InProgressJobDependsOnItsLock(t *testing.T) {
-	job := persistTORCHExtractionJob(t, "http://torch.invalid")
+	job := testhelpers.PersistTORCHExtractionJob(t, "http://torch.invalid")
 	jobsDir := job.Config.JobsDir
 
 	t.Run("live process holds the lock", func(t *testing.T) {
-		lock, err := services.AcquireJobLock(jobsDir, job.JobID, seamLogger())
+		lock, err := services.AcquireJobLock(jobsDir, job.JobID, testhelpers.SeamLogger())
 		require.NoError(t, err)
 		defer func() { _ = lock.Release() }()
 
@@ -79,12 +80,12 @@ func TestUnattendedExtractions_InProgressJobDependsOnItsLock(t *testing.T) {
 		got, err := pipeline.UnattendedExtractions(jobsDir)
 
 		require.NoError(t, err)
-		assert.Equal(t, []pipeline.UnattendedExtraction{{JobID: job.JobID, TORCHJobID: cancelTestTORCHJobID}}, got)
+		assert.Equal(t, []pipeline.UnattendedExtraction{{JobID: job.JobID, TORCHJobID: testhelpers.CancelTestTORCHJobID}}, got)
 	})
 }
 
 func TestUnattendedExtractions_KeepsListingOrderAndSkipsUnreadableState(t *testing.T) {
-	job := persistTORCHExtractionJob(t, "http://torch.invalid")
+	job := testhelpers.PersistTORCHExtractionJob(t, "http://torch.invalid")
 	job.Status = models.JobStatusStopped
 	require.NoError(t, services.SaveJobState(job.Config.JobsDir, job))
 	other := saveJobAs(t, job, "aaaaaaaa-0000-0000-0000-000000000000")

@@ -19,6 +19,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 var manifestPatientIDs = []string{"pat-alpha-7f3", "pat-bravo-9c1"}
@@ -170,7 +171,7 @@ func reattachWithManifest(t *testing.T, cohort []byte) string {
 	m := newManifestTORCH(t, cohortManifest)
 	root := t.TempDir()
 	crtdlPath := filepath.Join(root, "crtdl.json")
-	require.NoError(t, os.WriteFile(crtdlPath, []byte(cohortCRTDLContent), 0o600))
+	require.NoError(t, os.WriteFile(crtdlPath, []byte(testhelpers.CohortCRTDLContent), 0o600))
 	config := models.DefaultConfig()
 	config.JobsDir = filepath.Join(root, "jobs")
 	config.Pipeline.EnabledSteps = []models.StepName{models.StepTorchImport}

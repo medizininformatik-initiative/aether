@@ -18,79 +18,8 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
 	"github.com/medizininformatik-initiative/aether/internal/services/servicestest"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
-
-// healthyFlattenerURL returns the URL of a flattener that only answers its
-// metadata route.
-func healthyFlattenerURL(t *testing.T) string {
-	t.Helper()
-	server := servicestest.NewFlattenerServer(http.NotFoundHandler())
-	t.Cleanup(server.Close)
-	return server.URL
-}
-
-// Helper function to create a test logger
-func createFlatteningTestLogger() *lib.Logger {
-	return lib.NewLogger(lib.LogLevelDebug)
-}
-
-// Helper function to create test NDJSON file
-func writeTestNDJSON(t *testing.T, filename string, resources []map[string]any) {
-	f, err := os.Create(filename)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, f.Close()) }()
-
-	for _, res := range resources {
-		data, err := json.Marshal(res)
-		require.NoError(t, err)
-		_, err = f.Write(data)
-		require.NoError(t, err)
-		_, err = f.WriteString("\n")
-		require.NoError(t, err)
-	}
-}
-
-// makeProvenance builds a Provenance resource for testing
-func makeProvenance(id string, targetRef string, groupID string) map[string]any {
-	return map[string]any{
-		"resourceType": "Provenance",
-		"id":           id,
-		"target": []any{
-			map[string]any{"reference": targetRef},
-		},
-		"entity": []any{
-			map[string]any{
-				"role": "source",
-				"what": map[string]any{
-					"identifier": map[string]any{
-						"system": models.AttributeGroupNamingSystem,
-						"value":  groupID,
-					},
-				},
-			},
-		},
-	}
-}
-
-// makeBundle creates a Bundle with the given entries
-func makeBundle(id string, entries ...map[string]any) map[string]any {
-	entryList := make([]any, 0, len(entries))
-	for _, e := range entries {
-		entryList = append(entryList, map[string]any{
-			"resource": e,
-			"request": map[string]any{
-				"method": "PUT",
-				"url":    e["resourceType"].(string) + "/" + e["id"].(string),
-			},
-		})
-	}
-	return map[string]any{
-		"resourceType": "Bundle",
-		"id":           id,
-		"type":         "transaction",
-		"entry":        entryList,
-	}
-}
 
 func TestFilterResourcesByProvenance(t *testing.T) {
 	t.Run("filters resources matching group via provenance", func(t *testing.T) {
@@ -244,14 +173,14 @@ func TestExecuteFlatteningStep_MissingCRTDLPath(t *testing.T) {
 	require.NoError(t, os.MkdirAll(jobDir, 0755))
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
 
-	job := createFlatteningTestJob("http://localhost:8080", lookupPath, "")
+	job := testhelpers.CreateFlatteningTestJob("http://localhost:8080", lookupPath, "")
 	job.InputSource = "https://example.com/data.ndjson"
 	job.InputType = models.InputTypeHTTP
 	job.CRTDLPath = ""
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, createFlatteningTestLogger())
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, testhelpers.CreateFlatteningTestLogger())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CRTDL")
 	assert.Contains(t, err.Error(), "--crtdl")
@@ -270,115 +199,24 @@ func TestExecuteFlatteningStep_AcceptsHTTPInputWithCRTDLPath(t *testing.T) {
 	require.NoError(t, os.MkdirAll(inputDir, 0755))
 
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
+	testhelpers.WriteTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
 
 	// Minimal resource with no matching provenance -> no CSV emitted, but
 	// the flattening step must not reject the job on the CRTDL check.
 	patient := map[string]any{"resourceType": "Patient", "id": "1"}
-	prov := makeProvenance("prov-1", "Patient/1", "different-group-id")
-	bundle := makeBundle("b1", patient, prov)
-	writeTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
+	prov := testhelpers.MakeProvenance("prov-1", "Patient/1", "different-group-id")
+	bundle := testhelpers.MakeBundle("b1", patient, prov)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
 
-	job := createFlatteningTestJob(healthyFlattenerURL(t), lookupPath, crtdlPath)
+	job := testhelpers.CreateFlatteningTestJob(testhelpers.HealthyFlattenerURL(t), lookupPath, crtdlPath)
 	job.InputSource = "https://example.com/data.ndjson"
 	job.InputType = models.InputTypeHTTP
 	// CRTDLPath is set by createFlatteningTestJob via crtdlPath arg
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, createFlatteningTestLogger())
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, testhelpers.CreateFlatteningTestLogger())
 	require.NoError(t, err, "http_import + CRTDLPath must be accepted (issue #286)")
-}
-
-// Helper function to create a test flattening job
-func createFlatteningTestJob(serviceURL, lookupPath, crtdlPath string) *models.PipelineJob {
-	return &models.PipelineJob{
-		JobID:       "test-flattening-job",
-		Status:      models.JobStatusInProgress,
-		InputSource: crtdlPath,
-		InputType:   models.InputTypeCRTDL,
-		CRTDLPath:   crtdlPath,
-		Config: models.ProjectConfig{
-			Services: models.ServiceConfig{
-				Flattening: models.FlatteningConfig{
-					ServiceURL: serviceURL,
-					LookupPath: lookupPath,
-					Formats:    []string{"csv"},
-					Timeout:    30 * 1000000000, // 30 seconds in nanoseconds
-				},
-			},
-			Pipeline: models.PipelineConfig{
-				EnabledSteps: []models.StepName{models.StepLocalImport, models.StepFlattening},
-			},
-			Retry: models.RetryConfig{MaxAttempts: 1},
-		},
-		Steps: []models.PipelineStep{},
-	}
-}
-
-// validCRTDLEnvelope returns the top-level fields, other than dataExtraction,
-// that the CRTDL schema requires.
-func validCRTDLEnvelope() map[string]any {
-	return map[string]any{
-		"version": "http://json-schema.org/to-be-methodically-defined",
-		"cohortDefinition": map[string]any{
-			"version": "http://to_be_decided.com/draft-1/schema#",
-			"inclusionCriteria": []any{
-				[]any{
-					map[string]any{
-						"context": map[string]any{
-							"code": "Patient", "system": "http://example.org/cs", "display": "Patient",
-						},
-						"termCodes": []any{
-							map[string]any{"code": "263495000", "system": "http://snomed.info/sct", "display": "Gender"},
-						},
-					},
-				},
-			},
-		},
-	}
-}
-
-// Helper to write a valid CRTDL file with group ID
-func writeTestCRTDL(t *testing.T, path string, groupID, groupName, groupRef string) {
-	crtdl := validCRTDLEnvelope()
-	crtdl["dataExtraction"] = map[string]any{
-		"attributeGroups": []map[string]any{
-			{
-				"id":             groupID,
-				"name":           groupName,
-				"groupReference": groupRef,
-				"attributes": []map[string]any{
-					{"attributeRef": groupName + ".id", "mustHave": true},
-				},
-			},
-		},
-	}
-	data, err := json.Marshal(crtdl)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, data, 0644))
-}
-
-// Helper to write a valid lookup table file
-func writeTestLookupTable(t *testing.T, path string, profileURL, resourceType string) {
-	lookup := []map[string]any{
-		{
-			"url":          profileURL,
-			"resourceType": resourceType,
-			"elements": map[string]any{
-				resourceType + ".id": map[string]any{
-					"viewDefinition": map[string]any{
-						"select": []map[string]any{
-							{"column": []map[string]any{{"name": "id", "path": "id"}}},
-						},
-					},
-				},
-			},
-		},
-	}
-	data, err := json.Marshal(lookup)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, data, 0644))
 }
 
 // makeLargePatientBundles builds enough large Bundles with Provenance to
@@ -393,8 +231,8 @@ func makeLargePatientBundles(profileURL, groupID string) []map[string]any {
 			"meta": map[string]any{"profile": []any{profileURL}},
 			"name": []any{map[string]any{"family": fmt.Sprintf("%s_%d", longName, i)}},
 		}
-		prov := makeProvenance(fmt.Sprintf("prov-%d", i), "Patient/"+patientID, groupID)
-		bundles = append(bundles, makeBundle(fmt.Sprintf("b-%d", i), patient, prov))
+		prov := testhelpers.MakeProvenance(fmt.Sprintf("prov-%d", i), "Patient/"+patientID, groupID)
+		bundles = append(bundles, testhelpers.MakeBundle(fmt.Sprintf("b-%d", i), patient, prov))
 	}
 	return bundles
 }
@@ -406,7 +244,7 @@ func TestExecuteFlatteningStep_ConfigValidationError(t *testing.T) {
 	require.NoError(t, os.MkdirAll(jobDir, 0755))
 
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
+	testhelpers.WriteTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
 
 	// Create job with invalid config (empty ServiceURL)
 	job := &models.PipelineJob{
@@ -432,8 +270,8 @@ func TestExecuteFlatteningStep_ConfigValidationError(t *testing.T) {
 		Steps: []models.PipelineStep{},
 	}
 
-	logger := createFlatteningTestLogger()
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	logger := testhelpers.CreateFlatteningTestLogger()
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "service_url is required")
 }
@@ -446,7 +284,7 @@ func TestExecuteFlatteningStep_LookupValidationError(t *testing.T) {
 	require.NoError(t, os.MkdirAll(jobDir, 0755))
 
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
+	testhelpers.WriteTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
 
 	// Create lookup table with duplicate URLs (validation error)
 	lookupPath := filepath.Join(tempDir, "lookup.json")
@@ -466,10 +304,10 @@ func TestExecuteFlatteningStep_LookupValidationError(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(lookupPath, data, 0644))
 
-	job := createFlatteningTestJob("http://localhost:8080", lookupPath, crtdlPath)
-	logger := createFlatteningTestLogger()
+	job := testhelpers.CreateFlatteningTestJob("http://localhost:8080", lookupPath, crtdlPath)
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err = runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err = testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to load lookup tables")
 	assert.Contains(t, err.Error(), "duplicate profile URL")
@@ -487,21 +325,21 @@ func TestExecuteFlatteningStep_FailsWhenGroupProfileIsNotInLookup(t *testing.T) 
 
 	// Create CRTDL referencing a profile that doesn't exist in lookup
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, "group-1", "UnknownType", "https://example.com/UnknownProfile")
+	testhelpers.WriteTestCRTDL(t, crtdlPath, "group-1", "UnknownType", "https://example.com/UnknownProfile")
 
 	// Create lookup table for a different profile
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, "https://example.com/DifferentProfile", "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, "https://example.com/DifferentProfile", "Patient")
 
 	// Create input NDJSON file
 	ndjsonContent := `{"resourceType":"Patient","id":"1","meta":{"profile":["https://example.com/UnknownProfile"]}}`
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "test.ndjson"), []byte(ndjsonContent), 0644))
 
-	job := createFlatteningTestJob(healthyFlattenerURL(t), lookupPath, crtdlPath)
+	job := testhelpers.CreateFlatteningTestJob(testhelpers.HealthyFlattenerURL(t), lookupPath, crtdlPath)
 
-	logger := createFlatteningTestLogger()
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CRTDL does not match the lookup file")
@@ -528,7 +366,7 @@ func TestExecuteFlatteningStep_FailsWhenAttributeRefIsNotInLookup(t *testing.T) 
 	require.NoError(t, os.MkdirAll(inputDir, 0755))
 
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	crtdl := validCRTDLEnvelope()
+	crtdl := testhelpers.ValidCRTDLEnvelope()
 	crtdl["dataExtraction"] = map[string]any{"attributeGroups": []map[string]any{{
 		"id": "group-1", "name": "Patient", "groupReference": "https://example.com/Patient",
 		"attributes": []map[string]any{{"attributeRef": "Patient.id", "mustHave": true}, {"attributeRef": "Patient.birthDate", "mustHave": false}},
@@ -538,12 +376,12 @@ func TestExecuteFlatteningStep_FailsWhenAttributeRefIsNotInLookup(t *testing.T) 
 	require.NoError(t, os.WriteFile(crtdlPath, data, 0644))
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "test.ndjson"), []byte(`{"resourceType":"Patient","id":"1"}`), 0644))
 
-	job := createFlatteningTestJob(healthyFlattenerURL(t), lookupPath, crtdlPath)
+	job := testhelpers.CreateFlatteningTestJob(testhelpers.HealthyFlattenerURL(t), lookupPath, crtdlPath)
 
-	err = runPipelineStep(models.StepFlattening, job, jobDir, createFlatteningTestLogger())
+	err = testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, testhelpers.CreateFlatteningTestLogger())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Patient.birthDate")
@@ -559,23 +397,23 @@ func TestExecuteFlatteningStep_NoMatchingResources(t *testing.T) {
 	require.NoError(t, os.MkdirAll(inputDir, 0755))
 
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
+	testhelpers.WriteTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
 
 	// Create input with resources that have NO provenance mapping to "group-1"
 	patient := map[string]any{"resourceType": "Patient", "id": "1"}
-	prov := makeProvenance("prov-1", "Patient/1", "different-group-id")
-	bundle := makeBundle("b1", patient, prov)
-	writeTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
+	prov := testhelpers.MakeProvenance("prov-1", "Patient/1", "different-group-id")
+	bundle := testhelpers.MakeBundle("b1", patient, prov)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
 
-	job := createFlatteningTestJob(healthyFlattenerURL(t), lookupPath, crtdlPath)
+	job := testhelpers.CreateFlatteningTestJob(testhelpers.HealthyFlattenerURL(t), lookupPath, crtdlPath)
 
-	logger := createFlatteningTestLogger()
+	logger := testhelpers.CreateFlatteningTestLogger()
 
 	// Should complete without error (no matching resources, group skipped)
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Verify no CSV files were created (no matching resources)
@@ -593,19 +431,19 @@ func TestExecuteFlatteningStep_UnreadableInputError(t *testing.T) {
 	require.NoError(t, os.MkdirAll(inputDir, 0755))
 
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
+	testhelpers.WriteTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
 
 	// Create a file that appears to be NDJSON but is actually a directory (will cause open error)
 	fakeFile := filepath.Join(inputDir, "fake.ndjson")
 	require.NoError(t, os.MkdirAll(fakeFile, 0755)) // Create directory instead of file
 
-	job := createFlatteningTestJob(healthyFlattenerURL(t), lookupPath, crtdlPath)
-	logger := createFlatteningTestLogger()
+	job := testhelpers.CreateFlatteningTestJob(testhelpers.HealthyFlattenerURL(t), lookupPath, crtdlPath)
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to load fake.ndjson")
 }
@@ -623,10 +461,10 @@ func TestExecuteFlatteningStep_OutputDirCreationError(t *testing.T) {
 	require.NoError(t, os.MkdirAll(inputDir, 0755))
 
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
+	testhelpers.WriteTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
 
 	// Create a file at the path where we want to create the csv directory
 	csvPath := filepath.Join(jobDir, "csv")
@@ -635,10 +473,10 @@ func TestExecuteFlatteningStep_OutputDirCreationError(t *testing.T) {
 	ndjsonContent := `{"resourceType":"Patient","id":"1","meta":{"profile":["https://example.com/Patient"]}}`
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "test.ndjson"), []byte(ndjsonContent), 0644))
 
-	job := createFlatteningTestJob("http://localhost:8080", lookupPath, crtdlPath)
-	logger := createFlatteningTestLogger()
+	job := testhelpers.CreateFlatteningTestJob("http://localhost:8080", lookupPath, crtdlPath)
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to create output directory")
 }
@@ -674,10 +512,10 @@ func TestExecuteFlatteningStep_ViewDefinitionWriteError(t *testing.T) {
 
 	groupID := "group-patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", "https://example.com/Patient")
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", "https://example.com/Patient")
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
 
 	// Create input Bundle with provenance mapping to the group
 	patient := map[string]any{
@@ -685,16 +523,16 @@ func TestExecuteFlatteningStep_ViewDefinitionWriteError(t *testing.T) {
 		"id":           "1",
 		"meta":         map[string]any{"profile": []any{"https://example.com/Patient"}},
 	}
-	prov := makeProvenance("prov-1", "Patient/1", groupID)
-	bundle := makeBundle("b1", patient, prov)
-	writeTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
+	prov := testhelpers.MakeProvenance("prov-1", "Patient/1", groupID)
+	bundle := testhelpers.MakeBundle("b1", patient, prov)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
 
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
 	var logs strings.Builder
 	logger := lib.NewLoggerWithWriter(lib.LogLevelWarn, &logs)
 
 	// Should complete successfully even though ViewDefinition write fails
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.NoError(t, err)
 	assert.Contains(t, logs.String(), "Failed to save ViewDefinition")
 
@@ -735,10 +573,10 @@ func TestExecuteFlatteningStep_CSVWriteError(t *testing.T) {
 
 	groupID := "group-patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", "https://example.com/Patient")
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", "https://example.com/Patient")
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
 
 	// Create input Bundle with provenance
 	patient := map[string]any{
@@ -746,14 +584,14 @@ func TestExecuteFlatteningStep_CSVWriteError(t *testing.T) {
 		"id":           "1",
 		"meta":         map[string]any{"profile": []any{"https://example.com/Patient"}},
 	}
-	prov := makeProvenance("prov-1", "Patient/1", groupID)
-	bundle := makeBundle("b1", patient, prov)
-	writeTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
+	prov := testhelpers.MakeProvenance("prov-1", "Patient/1", groupID)
+	bundle := testhelpers.MakeBundle("b1", patient, prov)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
 
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
-	logger := createFlatteningTestLogger()
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to write CSV for group")
 }
@@ -785,10 +623,10 @@ func TestExecuteFlatteningStep_MultipleBatches(t *testing.T) {
 	profileURL := "https://example.com/Patient"
 	groupID := "group-patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, profileURL, "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, profileURL, "Patient")
 
 	// Create many Bundles with Provenance to exceed batch threshold
 	var bundles []map[string]any
@@ -800,18 +638,18 @@ func TestExecuteFlatteningStep_MultipleBatches(t *testing.T) {
 			"meta":         map[string]any{"profile": []any{profileURL}},
 			"name":         []any{map[string]any{"family": "TestFamily", "given": []any{"TestGiven"}}},
 		}
-		prov := makeProvenance(fmt.Sprintf("prov-%d", i), "Patient/"+patientID, groupID)
-		bundles = append(bundles, makeBundle(fmt.Sprintf("b-%d", i), patient, prov))
+		prov := testhelpers.MakeProvenance(fmt.Sprintf("prov-%d", i), "Patient/"+patientID, groupID)
+		bundles = append(bundles, testhelpers.MakeBundle(fmt.Sprintf("b-%d", i), patient, prov))
 	}
-	writeTestNDJSON(t, filepath.Join(inputDir, "patients.ndjson"), bundles)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "patients.ndjson"), bundles)
 
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
 	// Set a very small batch size to force multiple batches (1 byte = every resource triggers a flush)
 	job.Config.Services.Flattening.BatchSizeMB = 0 // will default to 500MB via GetBatchSizeBytes
 
-	logger := createFlatteningTestLogger()
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Verify CSV file was created and no partial file remains
@@ -864,18 +702,18 @@ func TestExecuteFlatteningStep_FailedBatchLeavesPartialFile(t *testing.T) {
 	profileURL := "https://example.com/Patient"
 	groupID := "group-patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, profileURL, "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, profileURL, "Patient")
 
-	writeTestNDJSON(t, filepath.Join(inputDir, "patients.ndjson"), makeLargePatientBundles(profileURL, groupID))
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "patients.ndjson"), makeLargePatientBundles(profileURL, groupID))
 
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
 	job.Config.Services.Flattening.BatchSizeMB = 1
-	logger := createFlatteningTestLogger()
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.Error(t, err)
 	require.GreaterOrEqual(t, callCount, 2, "test needs at least two batches")
 	assert.Contains(t, err.Error(), "Patient.csv"+services.PartialSuffix)
@@ -920,27 +758,27 @@ func TestExecuteFlatteningStep_RerunAfterFailureDoesNotDoubleRows(t *testing.T) 
 	profileURL := "https://example.com/Patient"
 	groupID := "group-patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, profileURL, "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, profileURL, "Patient")
 
-	writeTestNDJSON(t, filepath.Join(inputDir, "patients.ndjson"), makeLargePatientBundles(profileURL, groupID))
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "patients.ndjson"), makeLargePatientBundles(profileURL, groupID))
 
-	logger := createFlatteningTestLogger()
+	logger := testhelpers.CreateFlatteningTestLogger()
 
 	// Run 1 fails on the second batch and leaves a partial file
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
 	job.Config.Services.Flattening.BatchSizeMB = 1
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.Error(t, err)
 	require.GreaterOrEqual(t, callCount, 2, "test needs at least two batches")
 
 	// Run 2 succeeds into the same job directory
 	failSecondCall = false
-	job = createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	job = testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
 	job.Config.Services.Flattening.BatchSizeMB = 1
-	err = runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err = testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.NoError(t, err)
 
 	content, err := os.ReadFile(filepath.Join(jobDir, "csv", "Patient.csv"))
@@ -989,7 +827,7 @@ func TestExecuteFlatteningStep_SiblingGroupFailureKeepsPartial(t *testing.T) {
 	urlAlpha := "https://example.com/PatientAlpha"
 	urlBeta := "https://example.com/PatientBeta"
 
-	crtdl := validCRTDLEnvelope()
+	crtdl := testhelpers.ValidCRTDLEnvelope()
 	crtdl["dataExtraction"] = map[string]any{
 		"attributeGroups": []map[string]any{
 			{
@@ -1036,16 +874,16 @@ func TestExecuteFlatteningStep_SiblingGroupFailureKeepsPartial(t *testing.T) {
 		"resourceType": "Patient", "id": "pb",
 		"meta": map[string]any{"profile": []any{urlBeta}},
 	}
-	bundle := makeBundle("b1",
-		patientAlpha, makeProvenance("prov-a", "Patient/pa", "g-alpha"),
-		patientBeta, makeProvenance("prov-b", "Patient/pb", "g-beta"),
+	bundle := testhelpers.MakeBundle("b1",
+		patientAlpha, testhelpers.MakeProvenance("prov-a", "Patient/pa", "g-alpha"),
+		patientBeta, testhelpers.MakeProvenance("prov-b", "Patient/pb", "g-beta"),
 	)
-	writeTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
 
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
-	logger := createFlatteningTestLogger()
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err = runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err = testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.Error(t, err)
 	require.Equal(t, 2, callCount, "test needs one call per group")
 	assert.Contains(t, err.Error(), "Alpha.csv"+services.PartialSuffix)
@@ -1076,10 +914,10 @@ func TestExecuteFlatteningStep_RemovesStalePartialFile(t *testing.T) {
 	profileURL := "https://example.com/Patient"
 	groupID := "group-patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, profileURL, "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, profileURL, "Patient")
 
 	// A stale partial file from an earlier failed run
 	stalePartial := filepath.Join(csvDir, "Patient.csv"+services.PartialSuffix)
@@ -1090,14 +928,14 @@ func TestExecuteFlatteningStep_RemovesStalePartialFile(t *testing.T) {
 		"resourceType": "Patient", "id": "1",
 		"meta": map[string]any{"profile": []any{profileURL}},
 	}
-	prov := makeProvenance("prov-1", "Patient/1", "unrelated-group")
-	bundle := makeBundle("b1", patient, prov)
-	writeTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
+	prov := testhelpers.MakeProvenance("prov-1", "Patient/1", "unrelated-group")
+	bundle := testhelpers.MakeBundle("b1", patient, prov)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
 
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
-	logger := createFlatteningTestLogger()
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.NoError(t, err)
 
 	assert.NoFileExists(t, stalePartial)
@@ -1121,10 +959,10 @@ func TestExecuteFlatteningStep_RemoveStalePartialError(t *testing.T) {
 
 	profileURL := "https://example.com/Patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, "group-patient", "Patient", profileURL)
+	testhelpers.WriteTestCRTDL(t, crtdlPath, "group-patient", "Patient", profileURL)
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, profileURL, "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, profileURL, "Patient")
 
 	ndjsonContent := `{"resourceType":"Patient","id":"1","meta":{"profile":["https://example.com/Patient"]}}`
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "test.ndjson"), []byte(ndjsonContent), 0644))
@@ -1135,10 +973,10 @@ func TestExecuteFlatteningStep_RemoveStalePartialError(t *testing.T) {
 	require.NoError(t, os.Chmod(csvDir, 0555))
 	t.Cleanup(func() { _ = os.Chmod(csvDir, 0755) })
 
-	job := createFlatteningTestJob(healthyFlattenerURL(t), lookupPath, crtdlPath)
-	logger := createFlatteningTestLogger()
+	job := testhelpers.CreateFlatteningTestJob(testhelpers.HealthyFlattenerURL(t), lookupPath, crtdlPath)
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to remove stale partial CSV file")
 
@@ -1173,27 +1011,27 @@ func TestExecuteFlatteningStep_FinalizeError(t *testing.T) {
 	profileURL := "https://example.com/Patient"
 	groupID := "group-patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, profileURL, "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, profileURL, "Patient")
 
 	patient := map[string]any{
 		"resourceType": "Patient", "id": "1",
 		"meta": map[string]any{"profile": []any{profileURL}},
 	}
-	prov := makeProvenance("prov-1", "Patient/1", groupID)
-	bundle := makeBundle("b1", patient, prov)
-	writeTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
+	prov := testhelpers.MakeProvenance("prov-1", "Patient/1", groupID)
+	bundle := testhelpers.MakeBundle("b1", patient, prov)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
 
 	// A directory sits at the final name, so the rename of the partial fails
 	finalPath := filepath.Join(csvDir, "Patient.csv")
 	require.NoError(t, os.MkdirAll(finalPath, 0755))
 
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
-	logger := createFlatteningTestLogger()
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to finalize CSV for group 'Patient'")
 
@@ -1222,24 +1060,24 @@ func TestExecuteFlatteningStep_FlattenerError(t *testing.T) {
 	profileURL := "https://example.com/Patient"
 	groupID := "group-patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, profileURL, "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, profileURL, "Patient")
 
 	// Create Bundle with Provenance so resource is routed to the flattener
 	patient := map[string]any{
 		"resourceType": "Patient", "id": "1",
 		"meta": map[string]any{"profile": []any{profileURL}},
 	}
-	prov := makeProvenance("prov-1", "Patient/1", groupID)
-	bundle := makeBundle("b1", patient, prov)
-	writeTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
+	prov := testhelpers.MakeProvenance("prov-1", "Patient/1", groupID)
+	bundle := testhelpers.MakeBundle("b1", patient, prov)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
 
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
-	logger := createFlatteningTestLogger()
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "flattener failed for group")
 }
@@ -1267,23 +1105,23 @@ func TestExecuteFlatteningStep_BundleExtraction(t *testing.T) {
 	profileURL := "https://example.com/Patient"
 	groupID := "group-patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, profileURL, "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, profileURL, "Patient")
 
 	// Create a Bundle containing Patient resources with Provenance
 	p1 := map[string]any{"resourceType": "Patient", "id": "bundled-1", "meta": map[string]any{"profile": []any{profileURL}}}
 	p2 := map[string]any{"resourceType": "Patient", "id": "bundled-2", "meta": map[string]any{"profile": []any{profileURL}}}
-	prov1 := makeProvenance("prov-1", "Patient/bundled-1", groupID)
-	prov2 := makeProvenance("prov-2", "Patient/bundled-2", groupID)
-	bundle := makeBundle("b1", p1, p2, prov1, prov2)
-	writeTestNDJSON(t, filepath.Join(inputDir, "bundle.ndjson"), []map[string]any{bundle})
+	prov1 := testhelpers.MakeProvenance("prov-1", "Patient/bundled-1", groupID)
+	prov2 := testhelpers.MakeProvenance("prov-2", "Patient/bundled-2", groupID)
+	bundle := testhelpers.MakeBundle("b1", p1, p2, prov1, prov2)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "bundle.ndjson"), []map[string]any{bundle})
 
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
-	logger := createFlatteningTestLogger()
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Verify CSV was created
@@ -1323,19 +1161,19 @@ func TestExecuteFlatteningStep_StreamingEdgeCases(t *testing.T) {
 	profileURL := "https://example.com/Patient"
 	groupID := "group-patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, profileURL, "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, profileURL, "Patient")
 
 	// NDJSON with many edge cases (json.Decoder tolerates whitespace between values):
 	// - empty lines (whitespace, skipped by decoder)
 	// - standalone resources without provenance (no match - provenance routing)
 	// - Bundle with invalid entries (skipped gracefully)
 	// - Bundle with valid entries + Provenance (processed)
-	validBundle := makeBundle("b-valid",
+	validBundle := testhelpers.MakeBundle("b-valid",
 		map[string]any{"resourceType": "Patient", "id": "valid", "meta": map[string]any{"profile": []any{profileURL}}},
-		makeProvenance("prov-valid", "Patient/valid", groupID),
+		testhelpers.MakeProvenance("prov-valid", "Patient/valid", groupID),
 	)
 	validBundleJSON, _ := json.Marshal(validBundle)
 
@@ -1348,10 +1186,10 @@ func TestExecuteFlatteningStep_StreamingEdgeCases(t *testing.T) {
 	}, "\n")
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "edges.ndjson"), []byte(ndjsonContent), 0644))
 
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
-	logger := createFlatteningTestLogger()
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Flattener should be called once (only the valid Bundle entry with provenance)
@@ -1388,10 +1226,10 @@ func TestExecuteFlatteningStep_BatchFlushOnThreshold(t *testing.T) {
 	profileURL := "https://example.com/Patient"
 	groupID := "group-patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, profileURL, "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, profileURL, "Patient")
 
 	// Create Bundles with large resources and Provenance to exceed the 1MB batch threshold.
 	longName := strings.Repeat("X", 10000)
@@ -1406,10 +1244,10 @@ func TestExecuteFlatteningStep_BatchFlushOnThreshold(t *testing.T) {
 			"meta":         map[string]any{"profile": []any{profileURL}},
 			"name":         []any{map[string]any{"family": fmt.Sprintf("%s_%d", longName, i)}},
 		}
-		prov := makeProvenance(fmt.Sprintf("prov-%d", i), "Patient/"+patientID, groupID)
-		bundles = append(bundles, makeBundle(fmt.Sprintf("b-%d", i), patient, prov))
+		prov := testhelpers.MakeProvenance(fmt.Sprintf("prov-%d", i), "Patient/"+patientID, groupID)
+		bundles = append(bundles, testhelpers.MakeBundle(fmt.Sprintf("b-%d", i), patient, prov))
 	}
-	writeTestNDJSON(t, filepath.Join(inputDir, "patients.ndjson"), bundles)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "patients.ndjson"), bundles)
 
 	// Also create a single large Bundle with many entries + Provenance to trigger a mid-Bundle flush
 	var bundleEntries []map[string]any
@@ -1422,18 +1260,18 @@ func TestExecuteFlatteningStep_BatchFlushOnThreshold(t *testing.T) {
 				"meta":         map[string]any{"profile": []any{profileURL}},
 				"name":         []any{map[string]any{"family": fmt.Sprintf("%s_%d", longName, i)}},
 			},
-			makeProvenance(fmt.Sprintf("bprov-%d", i), "Patient/"+patientID, groupID),
+			testhelpers.MakeProvenance(fmt.Sprintf("bprov-%d", i), "Patient/"+patientID, groupID),
 		)
 	}
-	bigBundle := makeBundle("big-bundle", bundleEntries...)
-	writeTestNDJSON(t, filepath.Join(inputDir, "bundle.ndjson"), []map[string]any{bigBundle})
+	bigBundle := testhelpers.MakeBundle("big-bundle", bundleEntries...)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "bundle.ndjson"), []map[string]any{bigBundle})
 
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
 	job.Config.Services.Flattening.BatchSizeMB = 1 // 1MB threshold
 
-	logger := createFlatteningTestLogger()
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Flattener should be called at least once
@@ -1472,22 +1310,22 @@ func TestExecuteFlatteningStep_FailsBeforeFlatteningWhenGroupHasNoLookupTable(t 
 
 	// The CRTDL references a profile that the lookup file does not contain.
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
 	// Write lookup for a completely different profile
-	writeTestLookupTable(t, lookupPath, "https://example.com/Observation", "Observation")
+	testhelpers.WriteTestLookupTable(t, lookupPath, "https://example.com/Observation", "Observation")
 
 	// A resource with a Provenance that maps it to the group.
 	patient := map[string]any{"resourceType": "Patient", "id": "1", "meta": map[string]any{"profile": []any{profileURL}}}
-	prov := makeProvenance("prov-1", "Patient/1", groupID)
-	bundle := makeBundle("b1", patient, prov)
-	writeTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
+	prov := testhelpers.MakeProvenance("prov-1", "Patient/1", groupID)
+	bundle := testhelpers.MakeBundle("b1", patient, prov)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
 
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
-	logger := createFlatteningTestLogger()
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), profileURL)
 
@@ -1512,21 +1350,21 @@ func TestExecuteFlatteningStep_BundleEntryUnmatchedProfile(t *testing.T) {
 	profileURL := "https://example.com/Patient"
 	groupID := "group-patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, profileURL, "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, profileURL, "Patient")
 
 	// Bundle with Provenance that maps to a DIFFERENT group ID (not in CRTDL)
 	patient := map[string]any{"resourceType": "Patient", "id": "1", "meta": map[string]any{"profile": []any{profileURL}}}
-	prov := makeProvenance("prov-1", "Patient/1", "different-group-id")
-	bundle := makeBundle("b1", patient, prov)
-	writeTestNDJSON(t, filepath.Join(inputDir, "bundle.ndjson"), []map[string]any{bundle})
+	prov := testhelpers.MakeProvenance("prov-1", "Patient/1", "different-group-id")
+	bundle := testhelpers.MakeBundle("b1", patient, prov)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "bundle.ndjson"), []map[string]any{bundle})
 
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
-	logger := createFlatteningTestLogger()
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.NoError(t, err)
 
 	csvFiles, _ := filepath.Glob(filepath.Join(jobDir, "csv", "*.csv"))
@@ -1548,10 +1386,10 @@ func TestExecuteFlatteningStep_FlattenerErrorDuringFlush(t *testing.T) {
 	profileURL := "https://example.com/Patient"
 	groupID := "group-patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, profileURL, "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, profileURL, "Patient")
 
 	longName := strings.Repeat("Y", 10000)
 
@@ -1561,13 +1399,13 @@ func TestExecuteFlatteningStep_FlattenerErrorDuringFlush(t *testing.T) {
 		inputDir := filepath.Join(jobDir, "import")
 		require.NoError(t, os.MkdirAll(inputDir, 0755))
 
-		writeTestNDJSON(t, filepath.Join(inputDir, "patients.ndjson"), makeLargePatientBundles(profileURL, groupID))
+		testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "patients.ndjson"), makeLargePatientBundles(profileURL, groupID))
 
-		job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+		job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
 		job.Config.Services.Flattening.BatchSizeMB = 1
-		logger := createFlatteningTestLogger()
+		logger := testhelpers.CreateFlatteningTestLogger()
 
-		err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+		err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "flattener failed for group")
 	})
@@ -1588,17 +1426,17 @@ func TestExecuteFlatteningStep_FlattenerErrorDuringFlush(t *testing.T) {
 					"meta": map[string]any{"profile": []any{profileURL}},
 					"name": []any{map[string]any{"family": fmt.Sprintf("%s_%d", longName, i)}},
 				},
-				makeProvenance(fmt.Sprintf("bprov-%d", i), "Patient/"+patientID, groupID),
+				testhelpers.MakeProvenance(fmt.Sprintf("bprov-%d", i), "Patient/"+patientID, groupID),
 			)
 		}
-		bigBundle := makeBundle("big-bundle", entries...)
-		writeTestNDJSON(t, filepath.Join(inputDir, "bundle.ndjson"), []map[string]any{bigBundle})
+		bigBundle := testhelpers.MakeBundle("big-bundle", entries...)
+		testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "bundle.ndjson"), []map[string]any{bigBundle})
 
-		job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+		job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
 		job.Config.Services.Flattening.BatchSizeMB = 1
-		logger := createFlatteningTestLogger()
+		logger := testhelpers.CreateFlatteningTestLogger()
 
-		err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+		err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "flattener failed for group")
 	})
@@ -1624,20 +1462,20 @@ func TestExecuteFlatteningStep_OpenFileError(t *testing.T) {
 
 	profileURL := "https://example.com/Patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, "group-patient", "Patient", profileURL)
+	testhelpers.WriteTestCRTDL(t, crtdlPath, "group-patient", "Patient", profileURL)
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, profileURL, "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, profileURL, "Patient")
 
 	// Create a file with no read permissions so OpenFileForReading fails
 	unreadable := filepath.Join(inputDir, "unreadable.ndjson")
 	require.NoError(t, os.WriteFile(unreadable, []byte(`{"resourceType":"Patient"}`), 0000))
 	t.Cleanup(func() { _ = os.Chmod(unreadable, 0644) })
 
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
-	logger := createFlatteningTestLogger()
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to load unreadable.ndjson")
 }
@@ -1665,19 +1503,19 @@ func TestExecuteFlatteningStep_ProvenanceInPseudonymizedDir(t *testing.T) {
 
 	groupID := "group-patient"
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", "https://example.com/Patient")
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", "https://example.com/Patient")
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
 
 	// pseudonymized/ has Bundles WITH Provenance (DIMP preserves Provenance.entity)
 	patient := map[string]any{
 		"resourceType": "Patient", "id": "hashed-1",
 		"meta": map[string]any{"profile": []any{"https://example.com/Patient"}},
 	}
-	prov := makeProvenance("prov-1", "Patient/hashed-1", groupID)
+	prov := testhelpers.MakeProvenance("prov-1", "Patient/hashed-1", groupID)
 
-	bundle := makeBundle("b1", patient, prov)
-	writeTestNDJSON(t, filepath.Join(pseudonymizedDir, "data.ndjson"), []map[string]any{bundle})
+	bundle := testhelpers.MakeBundle("b1", patient, prov)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(pseudonymizedDir, "data.ndjson"), []map[string]any{bundle})
 
 	// Configure pipeline: torch -> dimp -> flattening, so inputDir resolves to pseudonymized/
 	job := &models.PipelineJob{
@@ -1703,9 +1541,9 @@ func TestExecuteFlatteningStep_ProvenanceInPseudonymizedDir(t *testing.T) {
 		Steps: []models.PipelineStep{},
 	}
 
-	logger := createFlatteningTestLogger()
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// CSV output should be produced — provenance is in the pseudonymized input
@@ -1730,20 +1568,20 @@ func TestExecuteFlatteningStep_UnknownProfile(t *testing.T) {
 	require.NoError(t, os.MkdirAll(inputDir, 0755))
 
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, "group-patient", "Patient", "https://example.com/Patient")
+	testhelpers.WriteTestCRTDL(t, crtdlPath, "group-patient", "Patient", "https://example.com/Patient")
 
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
 
 	// Bundle with resource but no provenance mapping — resource won't match any group
 	patient := map[string]any{"resourceType": "Patient", "id": "1", "meta": map[string]any{"profile": []any{"https://example.com/UnknownProfile"}}}
-	bundle := makeBundle("b1", patient)
-	writeTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
+	bundle := testhelpers.MakeBundle("b1", patient)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{bundle})
 
-	job := createFlatteningTestJob(server.URL, lookupPath, crtdlPath)
-	logger := createFlatteningTestLogger()
+	job := testhelpers.CreateFlatteningTestJob(server.URL, lookupPath, crtdlPath)
+	logger := testhelpers.CreateFlatteningTestLogger()
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// No CSV should be written (no matching resources)

@@ -3,8 +3,6 @@ package unit
 import (
 	"bytes"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,110 +12,56 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
-// seamFakeStep is a pipeline.Step whose behavior is fully controlled by the test.
-// It lets the orchestration loop and runStep lifecycle be exercised through the
-// public Step seam, with no real services.
-type seamFakeStep struct {
-	name   models.StepName
-	result pipeline.StepResult
-	err    error
-	calls  int
-}
-
-func (f *seamFakeStep) Name() models.StepName { return f.name }
-
-func (f *seamFakeStep) Run(_ *pipeline.StepContext) (pipeline.StepResult, error) {
-	f.calls++
-	return f.result, f.err
-}
-
-// seamLoopJob builds a persisted [local_import, dimp] job positioned at its first
-// step and registers the given fake steps for the duration of the test.
-func seamLoopJob(t *testing.T, fakes map[models.StepName]pipeline.Step) *models.PipelineJob {
-	t.Helper()
-	return seamJobWithSteps(t, []models.StepName{models.StepLocalImport, models.StepDIMP}, fakes)
-}
-
-// seamJobWithSteps builds a persisted job over the given enabled steps, positioned
-// at the first, and registers the given fake steps for the duration of the test.
-func seamJobWithSteps(t *testing.T, steps []models.StepName, fakes map[models.StepName]pipeline.Step) *models.PipelineJob {
-	t.Helper()
-	jobsDir := t.TempDir()
-	jobID := "550e8400-e29b-41d4-a716-446655440000"
-	require.NoError(t, os.MkdirAll(filepath.Join(jobsDir, jobID), 0755))
-
-	job := &models.PipelineJob{
-		JobID:       jobID,
-		InputSource: "/tmp/x",
-		InputType:   models.InputTypeLocal,
-		Status:      models.JobStatusInProgress,
-		CurrentStep: string(steps[0]),
-		Steps:       models.InitializeSteps(steps),
-		Config: models.ProjectConfig{
-			JobsDir:  jobsDir,
-			Pipeline: models.PipelineConfig{EnabledSteps: steps},
-		},
-	}
-
-	pipeline.SetStepRegistryForTesting(func(n models.StepName) (pipeline.Step, bool) {
-		s, ok := fakes[n]
-		return s, ok
-	})
-	t.Cleanup(pipeline.ResetStepRegistry)
-	return job
-}
-
-func seamLogger() *lib.Logger { return lib.NewLogger(lib.LogLevelError) }
-
 func TestRunLoop_CompletesAllSteps(t *testing.T) {
-	imp := &seamFakeStep{name: models.StepLocalImport, result: pipeline.StepResult{FilesProcessed: 1}}
-	dimp := &seamFakeStep{name: models.StepDIMP, result: pipeline.StepResult{FilesProcessed: 2}}
-	job := seamLoopJob(t, map[models.StepName]pipeline.Step{
+	imp := &testhelpers.SeamFakeStep{Step: models.StepLocalImport, Result: pipeline.StepResult{FilesProcessed: 1}}
+	dimp := &testhelpers.SeamFakeStep{Step: models.StepDIMP, Result: pipeline.StepResult{FilesProcessed: 2}}
+	job := testhelpers.SeamLoopJob(t, map[models.StepName]pipeline.Step{
 		models.StepLocalImport: imp,
 		models.StepDIMP:        dimp,
 	})
 
-	final, err := pipeline.RunLoop(job, seamLogger(), pipeline.RunOptions{})
+	final, err := pipeline.RunLoop(job, testhelpers.SeamLogger(), pipeline.RunOptions{})
 
 	require.NoError(t, err)
 	assert.Equal(t, models.JobStatusCompleted, final.Status)
 	assert.Equal(t, "", final.CurrentStep)
-	assert.Equal(t, 1, imp.calls)
-	assert.Equal(t, 1, dimp.calls)
+	assert.Equal(t, 1, imp.Calls)
+	assert.Equal(t, 1, dimp.Calls)
 }
 
 func TestRunLoop_StepFailureFailsJob(t *testing.T) {
-	imp := &seamFakeStep{name: models.StepLocalImport, err: errors.New("import boom")}
-	dimp := &seamFakeStep{name: models.StepDIMP}
-	job := seamLoopJob(t, map[models.StepName]pipeline.Step{
+	imp := &testhelpers.SeamFakeStep{Step: models.StepLocalImport, Err: errors.New("import boom")}
+	dimp := &testhelpers.SeamFakeStep{Step: models.StepDIMP}
+	job := testhelpers.SeamLoopJob(t, map[models.StepName]pipeline.Step{
 		models.StepLocalImport: imp,
 		models.StepDIMP:        dimp,
 	})
 
-	final, err := pipeline.RunLoop(job, seamLogger(), pipeline.RunOptions{})
+	final, err := pipeline.RunLoop(job, testhelpers.SeamLogger(), pipeline.RunOptions{})
 
 	require.Error(t, err)
 	assert.Equal(t, models.JobStatusFailed, final.Status)
-	assert.Equal(t, 0, dimp.calls, "dimp must not run after import fails")
+	assert.Equal(t, 0, dimp.Calls, "dimp must not run after import fails")
 }
 
 func TestRunLoop_PauseStopsWithoutFailing(t *testing.T) {
-	imp := &seamFakeStep{name: models.StepLocalImport, err: pipeline.ErrPaused}
-	dimp := &seamFakeStep{name: models.StepDIMP}
-	job := seamLoopJob(t, map[models.StepName]pipeline.Step{
+	imp := &testhelpers.SeamFakeStep{Step: models.StepLocalImport, Err: pipeline.ErrPaused}
+	dimp := &testhelpers.SeamFakeStep{Step: models.StepDIMP}
+	job := testhelpers.SeamLoopJob(t, map[models.StepName]pipeline.Step{
 		models.StepLocalImport: imp,
 		models.StepDIMP:        dimp,
 	})
 
-	final, err := pipeline.RunLoop(job, seamLogger(), pipeline.RunOptions{})
+	final, err := pipeline.RunLoop(job, testhelpers.SeamLogger(), pipeline.RunOptions{})
 
 	require.ErrorIs(t, err, pipeline.ErrPaused)
 	assert.Equal(t, models.JobStatusWaiting, final.Status, "pause must not fail the job")
 	s, _ := models.GetStepByName(*final, models.StepLocalImport)
 	assert.Equal(t, models.StepStatusWaiting, s.Status)
-	assert.Equal(t, 0, dimp.calls)
+	assert.Equal(t, 0, dimp.Calls)
 
 	// A paused job has no live process, so the persisted status must say waiting.
 	reloaded, loadErr := pipeline.LoadJob(job.Config.JobsDir, job.JobID)
@@ -127,9 +71,9 @@ func TestRunLoop_PauseStopsWithoutFailing(t *testing.T) {
 
 func TestRunLoop_UnknownStepErrors(t *testing.T) {
 	// Registry resolves nothing, so the current step is unknown.
-	job := seamLoopJob(t, map[models.StepName]pipeline.Step{})
+	job := testhelpers.SeamLoopJob(t, map[models.StepName]pipeline.Step{})
 
-	final, err := pipeline.RunLoop(job, seamLogger(), pipeline.RunOptions{})
+	final, err := pipeline.RunLoop(job, testhelpers.SeamLogger(), pipeline.RunOptions{})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown step")
@@ -147,8 +91,8 @@ func TestRunLoop_StepFailedLogReportsRetryable(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			imp := &seamFakeStep{name: models.StepLocalImport, err: tc.err}
-			job := seamLoopJob(t, map[models.StepName]pipeline.Step{models.StepLocalImport: imp})
+			imp := &testhelpers.SeamFakeStep{Step: models.StepLocalImport, Err: tc.err}
+			job := testhelpers.SeamLoopJob(t, map[models.StepName]pipeline.Step{models.StepLocalImport: imp})
 			var logs bytes.Buffer
 
 			_, err := pipeline.RunLoop(job, lib.NewLoggerWithWriter(lib.LogLevelError, &logs), pipeline.RunOptions{})
@@ -161,9 +105,9 @@ func TestRunLoop_StepFailedLogReportsRetryable(t *testing.T) {
 }
 
 func TestRunLoop_IllegalTransitionSurfacesError(t *testing.T) {
-	imp := &seamFakeStep{name: models.StepLocalImport}
-	dimp := &seamFakeStep{name: models.StepDIMP}
-	job := seamLoopJob(t, map[models.StepName]pipeline.Step{
+	imp := &testhelpers.SeamFakeStep{Step: models.StepLocalImport}
+	dimp := &testhelpers.SeamFakeStep{Step: models.StepDIMP}
+	job := testhelpers.SeamLoopJob(t, map[models.StepName]pipeline.Step{
 		models.StepLocalImport: imp,
 		models.StepDIMP:        dimp,
 	})
@@ -172,35 +116,22 @@ func TestRunLoop_IllegalTransitionSurfacesError(t *testing.T) {
 	cur, _ := models.GetStepByName(*job, models.StepLocalImport)
 	*job = models.ReplaceStep(*job, models.CompleteStep(cur, 1, 1))
 
-	final, err := pipeline.RunLoop(job, seamLogger(), pipeline.RunOptions{})
+	final, err := pipeline.RunLoop(job, testhelpers.SeamLogger(), pipeline.RunOptions{})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "transition")
 	assert.Equal(t, models.JobStatusFailed, final.Status)
-	assert.Equal(t, 0, imp.calls, "Run must not be invoked when the transition is illegal")
-}
-
-// failSaveOnNth injects a StateFileOpsProvider that lets the first n-1 job saves
-// succeed and fails the nth, so a specific UpdateJob call in RunLoop can be driven
-// to error. The provider is restored on test cleanup.
-func failSaveOnNth(t *testing.T, n int) {
-	t.Helper()
-	original := services.StateFileOpsProvider
-	t.Cleanup(func() { services.StateFileOpsProvider = original })
-	services.StateFileOpsProvider = &countingStateFileOps{
-		failOnNth: n,
-		failErr:   errors.New("simulated write failure"),
-	}
+	assert.Equal(t, 0, imp.Calls, "Run must not be invoked when the transition is illegal")
 }
 
 func TestRunLoop_FailedJobSaveErrorIsLogged(t *testing.T) {
-	imp := &seamFakeStep{name: models.StepLocalImport, err: errors.New("boom")}
-	dimp := &seamFakeStep{name: models.StepDIMP}
-	job := seamLoopJob(t, map[models.StepName]pipeline.Step{
+	imp := &testhelpers.SeamFakeStep{Step: models.StepLocalImport, Err: errors.New("boom")}
+	dimp := &testhelpers.SeamFakeStep{Step: models.StepDIMP}
+	job := testhelpers.SeamLoopJob(t, map[models.StepName]pipeline.Step{
 		models.StepLocalImport: imp,
 		models.StepDIMP:        dimp,
 	})
-	failSaveOnNth(t, 1) // the failed-job save is the first save attempt
+	testhelpers.FailSaveOnNth(t, 1) // the failed-job save is the first save attempt
 	var logs bytes.Buffer
 
 	final, err := pipeline.RunLoop(job, lib.NewLoggerWithWriter(lib.LogLevelError, &logs), pipeline.RunOptions{})
@@ -212,8 +143,8 @@ func TestRunLoop_FailedJobSaveErrorIsLogged(t *testing.T) {
 }
 
 func TestRunLoop_FailedJobSaveSuccessIsNotLoggedAsError(t *testing.T) {
-	imp := &seamFakeStep{name: models.StepLocalImport, err: errors.New("boom")}
-	job := seamLoopJob(t, map[models.StepName]pipeline.Step{models.StepLocalImport: imp})
+	imp := &testhelpers.SeamFakeStep{Step: models.StepLocalImport, Err: errors.New("boom")}
+	job := testhelpers.SeamLoopJob(t, map[models.StepName]pipeline.Step{models.StepLocalImport: imp})
 	var logs bytes.Buffer
 
 	_, err := pipeline.RunLoop(job, lib.NewLoggerWithWriter(lib.LogLevelError, &logs), pipeline.RunOptions{})
@@ -223,42 +154,42 @@ func TestRunLoop_FailedJobSaveSuccessIsNotLoggedAsError(t *testing.T) {
 }
 
 func TestRunLoop_PostStepSaveErrorSurfaces(t *testing.T) {
-	imp := &seamFakeStep{name: models.StepLocalImport}
-	dimp := &seamFakeStep{name: models.StepDIMP}
-	job := seamLoopJob(t, map[models.StepName]pipeline.Step{
+	imp := &testhelpers.SeamFakeStep{Step: models.StepLocalImport}
+	dimp := &testhelpers.SeamFakeStep{Step: models.StepDIMP}
+	job := testhelpers.SeamLoopJob(t, map[models.StepName]pipeline.Step{
 		models.StepLocalImport: imp,
 		models.StepDIMP:        dimp,
 	})
-	failSaveOnNth(t, 1) // the post-step save is the first save attempt
+	testhelpers.FailSaveOnNth(t, 1) // the post-step save is the first save attempt
 
-	_, err := pipeline.RunLoop(job, seamLogger(), pipeline.RunOptions{})
+	_, err := pipeline.RunLoop(job, testhelpers.SeamLogger(), pipeline.RunOptions{})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to save job state")
 }
 
 func TestRunLoop_CompletionSaveErrorSurfaces(t *testing.T) {
-	dimp := &seamFakeStep{name: models.StepDIMP}
-	job := seamJobWithSteps(t, []models.StepName{models.StepDIMP},
+	dimp := &testhelpers.SeamFakeStep{Step: models.StepDIMP}
+	job := testhelpers.SeamJobWithSteps(t, []models.StepName{models.StepDIMP},
 		map[models.StepName]pipeline.Step{models.StepDIMP: dimp})
-	failSaveOnNth(t, 2) // post-step save succeeds; the completion save (2nd) fails
+	testhelpers.FailSaveOnNth(t, 2) // post-step save succeeds; the completion save (2nd) fails
 
-	_, err := pipeline.RunLoop(job, seamLogger(), pipeline.RunOptions{})
+	_, err := pipeline.RunLoop(job, testhelpers.SeamLogger(), pipeline.RunOptions{})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to save job state")
 }
 
 func TestRunLoop_PostAdvanceSaveErrorSurfaces(t *testing.T) {
-	imp := &seamFakeStep{name: models.StepLocalImport}
-	dimp := &seamFakeStep{name: models.StepDIMP}
-	job := seamLoopJob(t, map[models.StepName]pipeline.Step{
+	imp := &testhelpers.SeamFakeStep{Step: models.StepLocalImport}
+	dimp := &testhelpers.SeamFakeStep{Step: models.StepDIMP}
+	job := testhelpers.SeamLoopJob(t, map[models.StepName]pipeline.Step{
 		models.StepLocalImport: imp,
 		models.StepDIMP:        dimp,
 	})
-	failSaveOnNth(t, 2) // post-step save succeeds; the post-advance save (2nd) fails
+	testhelpers.FailSaveOnNth(t, 2) // post-step save succeeds; the post-advance save (2nd) fails
 
-	_, err := pipeline.RunLoop(job, seamLogger(), pipeline.RunOptions{})
+	_, err := pipeline.RunLoop(job, testhelpers.SeamLogger(), pipeline.RunOptions{})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to save job state")
@@ -267,40 +198,40 @@ func TestRunLoop_PostAdvanceSaveErrorSurfaces(t *testing.T) {
 func TestRunLoop_AdvanceErrorSurfaces(t *testing.T) {
 	// A pipeline with no import step: the first step completes, but advancing to
 	// send fails its "import" prerequisite, and RunLoop surfaces that error.
-	first := &seamFakeStep{name: models.StepDIMP}
-	send := &seamFakeStep{name: models.StepSend}
-	job := seamJobWithSteps(t, []models.StepName{models.StepDIMP, models.StepSend},
+	first := &testhelpers.SeamFakeStep{Step: models.StepDIMP}
+	send := &testhelpers.SeamFakeStep{Step: models.StepSend}
+	job := testhelpers.SeamJobWithSteps(t, []models.StepName{models.StepDIMP, models.StepSend},
 		map[models.StepName]pipeline.Step{models.StepDIMP: first, models.StepSend: send})
 
-	_, err := pipeline.RunLoop(job, seamLogger(), pipeline.RunOptions{})
+	_, err := pipeline.RunLoop(job, testhelpers.SeamLogger(), pipeline.RunOptions{})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to advance to next step")
-	assert.Equal(t, 0, send.calls, "send must not run when the advance fails")
+	assert.Equal(t, 0, send.Calls, "send must not run when the advance fails")
 }
 
 func TestRunStep_RunsRegisteredStepThroughLifecycle(t *testing.T) {
-	dimp := &seamFakeStep{name: models.StepDIMP, result: pipeline.StepResult{FilesProcessed: 3}}
-	job := seamJobWithSteps(t, []models.StepName{models.StepDIMP},
+	dimp := &testhelpers.SeamFakeStep{Step: models.StepDIMP, Result: pipeline.StepResult{FilesProcessed: 3}}
+	job := testhelpers.SeamJobWithSteps(t, []models.StepName{models.StepDIMP},
 		map[models.StepName]pipeline.Step{models.StepDIMP: dimp})
 
 	err := pipeline.RunStep(models.StepDIMP, &pipeline.StepContext{
-		Job: job, Layout: services.NewJobLayoutForDir(t.TempDir(), nil), Logger: seamLogger(),
+		Job: job, Layout: services.NewJobLayoutForDir(t.TempDir(), nil), Logger: testhelpers.SeamLogger(),
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, 1, dimp.calls, "the registered step must run once")
+	assert.Equal(t, 1, dimp.Calls, "the registered step must run once")
 	s, ok := models.GetStepByName(*job, models.StepDIMP)
 	require.True(t, ok)
 	assert.Equal(t, models.StepStatusCompleted, s.Status, "RunStep drives the full lifecycle to completion")
 }
 
 func TestRunStep_UnknownStepErrors(t *testing.T) {
-	job := seamJobWithSteps(t, []models.StepName{models.StepDIMP},
-		map[models.StepName]pipeline.Step{models.StepDIMP: &seamFakeStep{name: models.StepDIMP}})
+	job := testhelpers.SeamJobWithSteps(t, []models.StepName{models.StepDIMP},
+		map[models.StepName]pipeline.Step{models.StepDIMP: &testhelpers.SeamFakeStep{Step: models.StepDIMP}})
 
 	err := pipeline.RunStep(models.StepName("bogus"), &pipeline.StepContext{
-		Job: job, Layout: services.NewJobLayoutForDir(t.TempDir(), nil), Logger: seamLogger(),
+		Job: job, Layout: services.NewJobLayoutForDir(t.TempDir(), nil), Logger: testhelpers.SeamLogger(),
 	})
 
 	require.Error(t, err)
@@ -331,7 +262,7 @@ func TestStepFor_UnknownStep(t *testing.T) {
 }
 
 func TestStepFor_OverrideForTesting(t *testing.T) {
-	fake := &seamFakeStep{name: models.StepDIMP}
+	fake := &testhelpers.SeamFakeStep{Step: models.StepDIMP}
 	pipeline.SetStepRegistryForTesting(func(models.StepName) (pipeline.Step, bool) { return fake, true })
 	defer pipeline.ResetStepRegistry()
 

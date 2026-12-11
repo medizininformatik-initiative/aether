@@ -2,7 +2,6 @@ package unit
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"testing"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // TestBundleChunkSchema validates that Bundle chunks created by splitting
@@ -42,8 +42,8 @@ func TestBundleChunkSchema(t *testing.T) {
 
 	t.Run("Single chunk from small Bundle", func(t *testing.T) {
 		// Create a small test Bundle that won't be split
-		bundle := CreateTestBundle(10, 1)   // 10 entries, 1KB each
-		thresholdBytes := 100 * 1024 * 1024 // 100MB - large enough not to split
+		bundle := testhelpers.CreateTestBundle(10, 1) // 10 entries, 1KB each
+		thresholdBytes := 100 * 1024 * 1024           // 100MB - large enough not to split
 
 		// Split the Bundle (should result in single chunk)
 		splitResult, err := services.SplitBundle(bundle, thresholdBytes)
@@ -59,8 +59,8 @@ func TestBundleChunkSchema(t *testing.T) {
 
 	t.Run("Multiple chunks from large Bundle", func(t *testing.T) {
 		// Create a medium-sized test Bundle that will be split
-		bundle := CreateTestBundle(100, 100) // 100 entries, ~100KB each = ~10MB
-		thresholdBytes := 2 * 1024 * 1024    // 2MB threshold - should create multiple chunks
+		bundle := testhelpers.CreateTestBundle(100, 100) // 100 entries, ~100KB each = ~10MB
+		thresholdBytes := 2 * 1024 * 1024                // 2MB threshold - should create multiple chunks
 
 		// Split the Bundle
 		splitResult, err := services.SplitBundle(bundle, thresholdBytes)
@@ -76,7 +76,7 @@ func TestBundleChunkSchema(t *testing.T) {
 
 	t.Run("Chunk ID format validation", func(t *testing.T) {
 		// Create test Bundle with known ID
-		bundle := CreateTestBundle(10, 1)
+		bundle := testhelpers.CreateTestBundle(10, 1)
 		thresholdBytes := 100 * 1024 * 1024
 
 		splitResult, err := services.SplitBundle(bundle, thresholdBytes)
@@ -98,8 +98,8 @@ func TestBundleChunkSchema(t *testing.T) {
 
 	t.Run("Chunk respects FHIR bundle type rules for total field", func(t *testing.T) {
 		// Create test Bundle (collection type - should NOT have total field per FHIR R4 spec)
-		bundle := CreateTestBundle(50, 50) // 50 entries, collection type
-		thresholdBytes := 1 * 1024 * 1024  // 1MB threshold
+		bundle := testhelpers.CreateTestBundle(50, 50) // 50 entries, collection type
+		thresholdBytes := 1 * 1024 * 1024              // 1MB threshold
 
 		splitResult, err := services.SplitBundle(bundle, thresholdBytes)
 		require.NoError(t, err)
@@ -136,7 +136,7 @@ func TestBundleChunkSchema(t *testing.T) {
 
 	t.Run("Chunk preserves Bundle type", func(t *testing.T) {
 		// Create test Bundle with explicit type
-		bundle := CreateTestBundle(10, 1)
+		bundle := testhelpers.CreateTestBundle(10, 1)
 		bundle["type"] = "collection" // Set specific type
 		thresholdBytes := 100 * 1024 * 1024
 
@@ -156,7 +156,7 @@ func TestBundleChunkSchema(t *testing.T) {
 	})
 
 	t.Run("Chunk is valid FHIR Bundle structure", func(t *testing.T) {
-		bundle := CreateTestBundle(25, 25)
+		bundle := testhelpers.CreateTestBundle(25, 25)
 		thresholdBytes := 500 * 1024 // 500KB
 
 		splitResult, err := services.SplitBundle(bundle, thresholdBytes)
@@ -200,16 +200,7 @@ func TestBundleChunkSchema(t *testing.T) {
 // validateAgainstSchema validates a Bundle map against the compiled schema.
 func validateAgainstSchema(t *testing.T, schema *jsonschema.Schema, chunkBundle map[string]any) error {
 	t.Helper()
-	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(mustMarshalJSON(chunkBundle)))
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(testhelpers.MustMarshalJSON(chunkBundle)))
 	require.NoError(t, err)
 	return schema.Validate(doc)
-}
-
-// mustMarshalJSON marshals data to JSON bytes, panicking on error
-func mustMarshalJSON(data any) []byte {
-	bytes, err := json.Marshal(data)
-	if err != nil {
-		panic(fmt.Sprintf("Failed to marshal JSON: %v", err))
-	}
-	return bytes
 }

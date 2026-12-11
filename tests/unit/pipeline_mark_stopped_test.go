@@ -9,12 +9,13 @@ import (
 
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // persistJobWithStatus writes a minimal valid job to disk at the given status.
 func persistJobWithStatus(t *testing.T, status models.JobStatus) (jobsDir, jobID string) {
 	t.Helper()
-	job := seamLoopJob(t, nil)
+	job := testhelpers.SeamLoopJob(t, nil)
 	job.Status = status
 	require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
 	return job.Config.JobsDir, job.JobID

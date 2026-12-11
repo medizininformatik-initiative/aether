@@ -22,9 +22,10 @@ fi
 if [ "$MODE" = "diff" ]; then
 	# A failed git command also gives no output. Keep its exit status, or an
 	# unknown reference makes the run stop with success and test nothing.
-	# gremlins mutates no test file, no deleted file and nothing outside PKG.
+	# gremlins mutates no test file, no test support file, no deleted file and
+	# nothing outside PKG.
 	if ! changed="$(git diff --merge-base --name-only --diff-filter=d "$MUTATION_REF" -- \
-		"${PKG%/}/*.go" ':(exclude)*_test.go')"; then
+		"${PKG%/}/*.go" ':(exclude)*_test.go' ':(exclude)*/testsupport/*')"; then
 		echo "Cannot compare the code with $MUTATION_REF." >&2
 		exit 1
 	fi
@@ -71,6 +72,8 @@ if ! "$MUTATION_REAL_GO" build -o "$wrapper_dir/go" ./scripts/mutationgo; then
 fi
 
 args=(unleash --output "$MUTATION_OUTPUT")
+# Test support code is test code, and no test covers it on its own.
+args+=(--exclude-files '(^|/)testsupport/')
 target="$PKG"
 if [ "$MODE" = "diff" ]; then
 	args+=(--diff "$MUTATION_REF")

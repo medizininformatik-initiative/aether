@@ -8,6 +8,7 @@ import (
 
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // statusProbeStep reads the persisted job status while the step runs, so a test
@@ -35,8 +36,8 @@ func TestRunLoop_ResumeClearsNonRunningStatus(t *testing.T) {
 	for _, status := range []models.JobStatus{models.JobStatusStopped, models.JobStatusWaiting} {
 		t.Run(string(status), func(t *testing.T) {
 			probe := &statusProbeStep{name: models.StepLocalImport}
-			dimp := &seamFakeStep{name: models.StepDIMP}
-			job := seamLoopJob(t, map[models.StepName]pipeline.Step{
+			dimp := &testhelpers.SeamFakeStep{Step: models.StepDIMP}
+			job := testhelpers.SeamLoopJob(t, map[models.StepName]pipeline.Step{
 				models.StepLocalImport: probe,
 				models.StepDIMP:        dimp,
 			})
@@ -45,7 +46,7 @@ func TestRunLoop_ResumeClearsNonRunningStatus(t *testing.T) {
 			job.Status = status
 			require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
 
-			_, err := pipeline.RunLoop(job, seamLogger(), pipeline.RunOptions{})
+			_, err := pipeline.RunLoop(job, testhelpers.SeamLogger(), pipeline.RunOptions{})
 
 			require.NoError(t, err)
 			assert.Equal(t, models.JobStatusInProgress, probe.seen,
@@ -57,20 +58,20 @@ func TestRunLoop_ResumeClearsNonRunningStatus(t *testing.T) {
 // TestRunLoop_ResumeSaveErrorSurfaces proves the loop stops if it cannot record
 // that it claimed the job. It must not run a step whose state it cannot persist.
 func TestRunLoop_ResumeSaveErrorSurfaces(t *testing.T) {
-	imp := &seamFakeStep{name: models.StepLocalImport}
-	dimp := &seamFakeStep{name: models.StepDIMP}
-	job := seamLoopJob(t, map[models.StepName]pipeline.Step{
+	imp := &testhelpers.SeamFakeStep{Step: models.StepLocalImport}
+	dimp := &testhelpers.SeamFakeStep{Step: models.StepDIMP}
+	job := testhelpers.SeamLoopJob(t, map[models.StepName]pipeline.Step{
 		models.StepLocalImport: imp,
 		models.StepDIMP:        dimp,
 	})
 	job.Status = models.JobStatusStopped
 	require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
 
-	failSaveOnNth(t, 1) // the resume-claim save is the first save attempt
+	testhelpers.FailSaveOnNth(t, 1) // the resume-claim save is the first save attempt
 
-	_, err := pipeline.RunLoop(job, seamLogger(), pipeline.RunOptions{})
+	_, err := pipeline.RunLoop(job, testhelpers.SeamLogger(), pipeline.RunOptions{})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to save job state")
-	assert.Equal(t, 0, imp.calls, "no step may run if the claim cannot be saved")
+	assert.Equal(t, 0, imp.Calls, "no step may run if the claim cannot be saved")
 }

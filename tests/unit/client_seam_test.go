@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,6 +17,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
 	"github.com/medizininformatik-initiative/aether/internal/services/servicestest"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // These tests exercise the interface seams: each pipeline step reaches its
@@ -37,17 +37,17 @@ func TestDIMPStep_UsesFakeDIMPProcessor(t *testing.T) {
 	defer pipeline.ResetDIMPFactory()
 
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob("http://unused-by-fake")
+	job := testhelpers.CreateDIMPTestJob("http://unused-by-fake")
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
-	writeDIMPNDJSON(t, filepath.Join(importDir, "patients.ndjson"), []map[string]any{
+	testhelpers.WriteDIMPNDJSON(t, filepath.Join(importDir, "patients.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
-	require.NoError(t, runPipelineStep(models.StepDIMP, job, tmpDir, createDIMPTestLogger()))
+	require.NoError(t, testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, testhelpers.CreateDIMPTestLogger()))
 
 	require.NotEmpty(t, mock.Calls, "step must call the injected fake, not a real client")
-	out := readDIMPNDJSON(t, filepath.Join(tmpDir, "dimp", "dimped_patients.ndjson"))
+	out := testhelpers.ReadDIMPNDJSON(t, filepath.Join(tmpDir, "dimp", "dimped_patients.ndjson"))
 	require.Len(t, out, 1)
 	assert.Equal(t, "fake-p1", out[0]["id"])
 }
@@ -65,15 +65,15 @@ func TestDIMPStep_PassesAnonymizationConfigToFactory(t *testing.T) {
 	})
 	defer pipeline.ResetDIMPFactory()
 
-	job := createDIMPTestJob("http://unused-by-fake")
+	job := testhelpers.CreateDIMPTestJob("http://unused-by-fake")
 	job.Config.Services.DIMP.AnonymizationConfig = anonPath
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
-	writeDIMPNDJSON(t, filepath.Join(importDir, "patients.ndjson"), []map[string]any{
+	testhelpers.WriteDIMPNDJSON(t, filepath.Join(importDir, "patients.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
-	require.NoError(t, runPipelineStep(models.StepDIMP, job, tmpDir, createDIMPTestLogger()))
+	require.NoError(t, testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, testhelpers.CreateDIMPTestLogger()))
 
 	require.NotEmpty(t, mock.Calls, "step must call the injected fake")
 	assert.Equal(t, "fhirVersion: R4\n", string(gotConfig), "step must pass the anonymization YAML to the client")
@@ -86,10 +86,10 @@ func TestDIMPStep_EmptyAnonymizationConfigFails(t *testing.T) {
 	anonPath := filepath.Join(tmpDir, "anonymization.yaml")
 	require.NoError(t, os.WriteFile(anonPath, nil, 0644))
 
-	job := createDIMPTestJob("http://dimp.invalid")
+	job := testhelpers.CreateDIMPTestJob("http://dimp.invalid")
 	job.Config.Services.DIMP.AnonymizationConfig = anonPath
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, createDIMPTestLogger())
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, testhelpers.CreateDIMPTestLogger())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "anonymization config")
 	assert.Contains(t, err.Error(), "empty")
@@ -98,10 +98,10 @@ func TestDIMPStep_EmptyAnonymizationConfigFails(t *testing.T) {
 // The step fails in client construction, before it reads any input files.
 func TestDIMPStep_UnreadableAnonymizationConfigFails(t *testing.T) {
 	tmpDir := t.TempDir()
-	job := createDIMPTestJob("http://dimp.invalid")
+	job := testhelpers.CreateDIMPTestJob("http://dimp.invalid")
 	job.Config.Services.DIMP.AnonymizationConfig = filepath.Join(tmpDir, "does-not-exist.yaml")
 
-	err := runPipelineStep(models.StepDIMP, job, tmpDir, createDIMPTestLogger())
+	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, testhelpers.CreateDIMPTestLogger())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "anonymization config")
 }
@@ -121,14 +121,14 @@ func TestValidationStep_UsesFakeValidator(t *testing.T) {
 	defer pipeline.ResetResourceValidatorFactory()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob("http://unused-by-fake")
+	job := testhelpers.CreateValidationTestJob("http://unused-by-fake")
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
-	require.NoError(t, runPipelineStep(models.StepValidation, job, tmpDir, createValidationTestLogger()))
+	require.NoError(t, testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, testhelpers.CreateValidationTestLogger()))
 	assert.NotEmpty(t, mock.Calls, "step must call the injected fake validator")
 }
 
@@ -141,15 +141,15 @@ func TestValidationStep_GivesValidatorHTTPClientTheConfiguredTimeout(t *testing.
 	defer pipeline.ResetResourceValidatorFactory()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob("http://unused-by-fake")
+	job := testhelpers.CreateValidationTestJob("http://unused-by-fake")
 	job.Config.Services.Validation.Timeout = 7 * time.Minute
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
-	require.NoError(t, runPipelineStep(models.StepValidation, job, tmpDir, createValidationTestLogger()))
+	require.NoError(t, testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, testhelpers.CreateValidationTestLogger()))
 	require.NotNil(t, gotClient)
 	assert.Equal(t, 7*time.Minute, gotClient.Timeout())
 }
@@ -209,7 +209,7 @@ func TestImportStep_TorchExtraction_UsesFakeExtractor(t *testing.T) {
 		},
 	}
 
-	updatedJob, err := runImportStep(job, logger, nil, false)
+	updatedJob, err := testhelpers.RunImportStep(job, logger, nil, false)
 	require.NoError(t, err)
 	require.NotNil(t, updatedJob)
 
@@ -232,23 +232,9 @@ func TestImportStep_TorchExtraction_UsesFakeExtractor(t *testing.T) {
 	assert.Equal(t, 1, importStep.FilesProcessed)
 }
 
-// newFlatteningStepFixture installs fake as the flattener of the flattening
-// step and writes one provenance-linked Patient into the import directory of a
-// job. It returns the job and its directory.
-// installFakeFlattener makes the flattening step use fake until the test ends.
-func installFakeFlattener(t *testing.T, fake services.Flattener) {
-	t.Helper()
-	pipeline.SetFlattenerFactoryForTesting(
-		func(models.FlatteningConfig, models.RetryConfig, *http.Transport, *lib.Logger) services.Flattener {
-			return fake
-		},
-	)
-	t.Cleanup(pipeline.ResetFlattenerFactory)
-}
-
 func newFlatteningStepFixture(t *testing.T, fake services.Flattener) (*models.PipelineJob, string) {
 	t.Helper()
-	installFakeFlattener(t, fake)
+	testhelpers.InstallFakeFlattener(t, fake)
 
 	tempDir := t.TempDir()
 	jobDir := filepath.Join(tempDir, "jobs", "flatten-seam-job")
@@ -258,21 +244,21 @@ func newFlatteningStepFixture(t *testing.T, fake services.Flattener) (*models.Pi
 	profileURL := "https://example.com/Patient"
 	groupID := "group-patient"
 	crtdlPath := filepath.Join(tempDir, "crtdl.json")
-	writeTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
+	testhelpers.WriteTestCRTDL(t, crtdlPath, groupID, "Patient", profileURL)
 	lookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, profileURL, "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, profileURL, "Patient")
 
 	patient := map[string]any{
 		"resourceType": "Patient",
 		"id":           "1",
 		"meta":         map[string]any{"profile": []any{profileURL}},
 	}
-	prov := makeProvenance("prov-1", "Patient/1", groupID)
-	writeTestNDJSON(t, filepath.Join(inputDir, "patients.ndjson"), []map[string]any{makeBundle("b1", patient, prov)})
+	prov := testhelpers.MakeProvenance("prov-1", "Patient/1", groupID)
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "patients.ndjson"), []map[string]any{testhelpers.MakeBundle("b1", patient, prov)})
 
 	// A dummy (well-formed but unused) service URL: config validation runs, but
 	// the fake replaces the HTTP round-trip.
-	return createFlatteningTestJob("http://flattener.invalid", lookupPath, crtdlPath), jobDir
+	return testhelpers.CreateFlatteningTestJob("http://flattener.invalid", lookupPath, crtdlPath), jobDir
 }
 
 // TestFlatteningStep_UsesFakeFlattener drives the flattening step through a fake
@@ -294,7 +280,7 @@ func TestFlatteningStep_UsesFakeFlattener(t *testing.T) {
 	}
 	job, jobDir := newFlatteningStepFixture(t, fake)
 
-	require.NoError(t, runPipelineStep(models.StepFlattening, job, jobDir, createFlatteningTestLogger()))
+	require.NoError(t, testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, testhelpers.CreateFlatteningTestLogger()))
 
 	// The provenance-linked Patient was routed to the fake, carrying a
 	// ViewDefinition compiled from the CRTDL group.
@@ -317,7 +303,7 @@ func TestFlatteningStep_FailsWhenFlattenerHealthCheckFails(t *testing.T) {
 	fake := &servicestest.MockFlattener{HealthCheckErr: errors.New("flattener does not answer")}
 	job, jobDir := newFlatteningStepFixture(t, fake)
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, createFlatteningTestLogger())
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, testhelpers.CreateFlatteningTestLogger())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "flattener check failed")
@@ -334,7 +320,7 @@ func TestFlatteningStep_ChecksFlattenerBeforeScanningInput(t *testing.T) {
 	job, jobDir := newFlatteningStepFixture(t, fake)
 	require.NoError(t, os.Remove(filepath.Join(jobDir, "import", "patients.ndjson")))
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, createFlatteningTestLogger())
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, testhelpers.CreateFlatteningTestLogger())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "flattener check failed")
@@ -370,14 +356,14 @@ func TestValidationStep_ChunkWithoutOutcomeIsSkippedInReport(t *testing.T) {
 	defer pipeline.ResetResourceValidatorFactory()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob("http://unused-by-fake")
+	job := testhelpers.CreateValidationTestJob("http://unused-by-fake")
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
-	require.NoError(t, runPipelineStep(models.StepValidation, job, tmpDir, createValidationTestLogger()))
+	require.NoError(t, testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, testhelpers.CreateValidationTestLogger()))
 
 	reportFile := filepath.Join(tmpDir, "validation", "Patient.validation.ndjson")
 	content, err := os.ReadFile(reportFile)
@@ -402,14 +388,14 @@ func TestValidationStep_UnencodableOutcomeFailsStepAndWritesNoReport(t *testing.
 	defer pipeline.ResetResourceValidatorFactory()
 
 	tmpDir := t.TempDir()
-	job := createValidationTestJob("http://unused-by-fake")
+	job := testhelpers.CreateValidationTestJob("http://unused-by-fake")
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
-	writeValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"), []map[string]any{
 		{"resourceType": "Patient", "id": "p1"},
 	})
 
-	err := runPipelineStep(models.StepValidation, job, tmpDir, createValidationTestLogger())
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, testhelpers.CreateValidationTestLogger())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to marshal OperationOutcome")
 

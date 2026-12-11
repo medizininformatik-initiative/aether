@@ -6,9 +6,9 @@ toolchain go1.27.5
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.49.1
-	github.com/aws/aws-sdk-go-v2/config v1.33.29
-	github.com/aws/aws-sdk-go-v2/credentials v1.21.10
-	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.0
+	github.com/aws/aws-sdk-go-v2/config v1.33.30
+	github.com/aws/aws-sdk-go-v2/credentials v1.21.11
+	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1
 	github.com/aws/smithy-go v1.29.0
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/google/uuid v1.6.0
@@ -37,7 +37,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/signin v1.15.0 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sso v1.40.0 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.45.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sts v1.56.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1 // indirect
 	github.com/clipperhouse/uax29/v2 v2.2.0 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect

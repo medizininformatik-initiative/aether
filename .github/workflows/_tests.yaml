@@ -192,6 +192,16 @@ jobs:
         working-directory: .github/test
         run: ../scripts/run-job-stop-e2e-test.sh
 
+      # Runs last, because its fixture adds patients to the FHIR server of TORCH.
+      - name: Run cohort file E2E test
+        working-directory: .github/test
+        run: ../scripts/run-cohort-e2e-test.sh
+
+      # aether in the container writes cohort.txt with mode 0600, thus the runner user cannot read it.
+      - name: Make E2E job outputs readable
+        if: always()
+        run: sudo chmod -R a+rX .github/test/jobs || true
+
       - name: Upload E2E job outputs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

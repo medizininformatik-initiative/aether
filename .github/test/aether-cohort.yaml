@@ -1,0 +1,21 @@
+# aether E2E test configuration for the cohort file
+# The pipeline has only the torch step, because the test checks which patients TORCH extracts.
+
+services:
+  torch:
+    base_url: "http://torch-proxy:80"
+    username: ""
+    password: ""
+    extraction_timeout: PT30M
+    polling_interval: PT5S
+    max_polling_interval: PT30S
+
+pipeline:
+  enabled_steps:
+    - torch
+
+# The test reads the NDJSON files of the import step without decompression.
+compression:
+  enabled: false
+
+jobs_dir: "./jobs"

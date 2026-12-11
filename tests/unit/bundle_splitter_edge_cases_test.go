@@ -10,6 +10,7 @@ import (
 
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // testWrapperBytes is a representative Bundle wrapper size for partitioning tests
@@ -29,7 +30,7 @@ func TestPartitionEntries_EmptyArray(t *testing.T) {
 // TestPartitionEntries_OversizedEntry tests handling of single entry exceeding threshold
 func TestPartitionEntries_OversizedEntry(t *testing.T) {
 	// Create an entry that's larger than threshold
-	largeBundle := CreateTestBundle(50, 500) // ~25MB
+	largeBundle := testhelpers.CreateTestBundle(50, 500) // ~25MB
 	largeEntry := map[string]any{
 		"fullUrl": "urn:uuid:large-obs",
 		"resource": map[string]any{
@@ -56,7 +57,7 @@ func TestPartitionEntries_OversizedEntry(t *testing.T) {
 // TestPartitionEntries_MultipleOversizedEntries tests multiple oversized entries
 func TestPartitionEntries_MultipleOversizedEntries(t *testing.T) {
 	// Create bundle with first entry being oversized
-	largeBundle := CreateTestBundle(50, 500) // ~25MB
+	largeBundle := testhelpers.CreateTestBundle(50, 500) // ~25MB
 	entries := []map[string]any{
 		{
 			"fullUrl": "urn:uuid:large-1",
@@ -405,7 +406,7 @@ func TestReassembleBundle_SingleChunk(t *testing.T) {
 // TestSplitBundle_RealWorldScenario tests realistic large bundle splitting
 func TestSplitBundle_RealWorldScenario(t *testing.T) {
 	// Simulate a 50MB bundle with 500 entries (~100KB each)
-	bundle := CreateTestBundle(500, 100)
+	bundle := testhelpers.CreateTestBundle(500, 100)
 	thresholdBytes := 10 * 1024 * 1024 // 10MB
 
 	result, err := services.SplitBundle(bundle, thresholdBytes)
@@ -439,8 +440,8 @@ func TestSplitBundle_RealWorldScenario(t *testing.T) {
 // TestReassembleBundle_PreservesMetadata tests that reassembly preserves FHIR metadata
 func TestReassembleBundle_PreservesMetadata(t *testing.T) {
 	// Create bundle large enough to trigger splitting
-	bundle := CreateTestBundle(100, 100) // ~10MB total
-	thresholdBytes := 3 * 1024 * 1024    // 3MB threshold ensures splitting
+	bundle := testhelpers.CreateTestBundle(100, 100) // ~10MB total
+	thresholdBytes := 3 * 1024 * 1024                // 3MB threshold ensures splitting
 
 	// Split the bundle
 	splitResult, err := services.SplitBundle(bundle, thresholdBytes)
@@ -618,7 +619,7 @@ func TestSplitBundle_SmallBundleNoSplit(t *testing.T) {
 
 // TestSplitBundle_BundleExactlyAtThreshold tests when bundle size equals threshold (no split)
 func TestSplitBundle_BundleExactlyAtThreshold(t *testing.T) {
-	bundle := CreateTestBundle(5, 50) // Creates ~250KB bundle
+	bundle := testhelpers.CreateTestBundle(5, 50) // Creates ~250KB bundle
 
 	// Get exact size to set threshold equal to it
 	bundleSize, err := models.CalculateJSONSize(bundle)
@@ -723,7 +724,7 @@ func TestPartitionEntries_SingleEntry(t *testing.T) {
 // TestPartitionEntries_EntryAtBoundary tests entry that's close to threshold
 func TestPartitionEntries_EntryAtBoundary(t *testing.T) {
 	// Create a medium-sized entry (~5MB)
-	largeEntry := CreateTestBundle(50, 100)
+	largeEntry := testhelpers.CreateTestBundle(50, 100)
 
 	entries := []map[string]any{
 		{
@@ -757,7 +758,7 @@ func TestPartitionEntries_MultiplePartitions(t *testing.T) {
 	// Create 5 medium entries, each ~2MB
 	entries := []map[string]any{}
 	for i := 0; i < 5; i++ {
-		bundle := CreateTestBundle(20, 100)
+		bundle := testhelpers.CreateTestBundle(20, 100)
 		entries = append(entries, map[string]any{
 			"fullUrl": fmt.Sprintf("urn:uuid:obs-%d", i),
 			"resource": map[string]any{

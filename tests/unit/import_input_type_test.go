@@ -11,6 +11,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // TestImportStepAcceptsInputType pins the step-centric parity mapping: the
@@ -68,7 +69,7 @@ func TestImportStep_RejectsInputTypeStepDoesNotAccept(t *testing.T) {
 		},
 	}
 
-	_, err := runImportStep(job, logger, httpClient, false)
+	_, err := testhelpers.RunImportStep(job, logger, httpClient, false)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "does not accept input type")

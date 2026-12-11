@@ -8,6 +8,7 @@ import (
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // TestDetectOversizedResource verifies that oversized non-Bundle resources are detected
@@ -53,7 +54,7 @@ func TestDetectOversizedResource(t *testing.T) {
 		{
 			name: "Observation resource - normal size (500KB)",
 			resource: func() map[string]any {
-				obs := CreateTestBundle(1, 500)
+				obs := testhelpers.CreateTestBundle(1, 500)
 				obs["resourceType"] = "Observation"
 				obs["id"] = "obs-001"
 				return obs
@@ -67,7 +68,7 @@ func TestDetectOversizedResource(t *testing.T) {
 			name: "Oversized Observation resource (35MB)",
 			resource: func() map[string]any {
 				// Create an oversized observation (35MB)
-				obs := CreateTestBundle(50, 700) // ~35MB
+				obs := testhelpers.CreateTestBundle(50, 700) // ~35MB
 				obs["resourceType"] = "Observation"
 				obs["id"] = "obs-oversized-001"
 				return obs
@@ -81,7 +82,7 @@ func TestDetectOversizedResource(t *testing.T) {
 		{
 			name: "Condition resource - normal size (500KB)",
 			resource: func() map[string]any {
-				cond := CreateTestBundle(1, 500)
+				cond := testhelpers.CreateTestBundle(1, 500)
 				cond["resourceType"] = "Condition"
 				cond["id"] = "cond-001"
 				return cond
@@ -96,7 +97,7 @@ func TestDetectOversizedResource(t *testing.T) {
 			resource: func() map[string]any {
 				// Even if large, Bundles are NOT flagged by DetectOversizedResource
 				// They're handled by the splitting logic in automatic Bundle splitting feature
-				bundle := CreateTestBundle(100, 400) // ~40MB
+				bundle := testhelpers.CreateTestBundle(100, 400) // ~40MB
 				bundle["resourceType"] = "Bundle"
 				bundle["id"] = "bundle-large-001"
 				return bundle
@@ -138,7 +139,7 @@ func TestDetectOversizedResource_BundleExclusion(t *testing.T) {
 	thresholdBytes := 1 * 1024 * 1024 // 1MB threshold
 
 	// Create a 10MB Bundle
-	largeBundle := CreateTestBundle(50, 200)
+	largeBundle := testhelpers.CreateTestBundle(50, 200)
 	largeBundle["resourceType"] = "Bundle"
 	largeBundle["id"] = "large-bundle-001"
 
@@ -151,7 +152,7 @@ func TestDetectOversizedResource_BundleExclusion(t *testing.T) {
 // TestDetectOversizedResource_ThresholdBoundary verifies edge cases
 func TestDetectOversizedResource_ThresholdBoundary(t *testing.T) {
 	// Create a resource that's right at the threshold
-	resource := CreateTestBundle(5, 100) // Should be ~5MB
+	resource := testhelpers.CreateTestBundle(5, 100) // Should be ~5MB
 	resource["resourceType"] = "Patient"
 	resource["id"] = "boundary-test"
 
@@ -173,7 +174,7 @@ func TestDetectOversizedResource_ThresholdBoundary(t *testing.T) {
 
 // TestDetectOversizedResource_ErrorMessage verifies error messages are helpful
 func TestDetectOversizedResource_ErrorMessage(t *testing.T) {
-	resource := CreateTestBundle(50, 400) // ~40MB
+	resource := testhelpers.CreateTestBundle(50, 400) // ~40MB
 	resource["resourceType"] = "Observation"
 	resource["id"] = "obs-help-test"
 

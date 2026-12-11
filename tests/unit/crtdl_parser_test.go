@@ -10,11 +10,12 @@ import (
 
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 func TestParseCRTDL(t *testing.T) {
 	t.Run("valid CRTDL", func(t *testing.T) {
-		doc, err := services.ParseCRTDL(validCRTDLFixture)
+		doc, err := services.ParseCRTDL(testhelpers.ValidCRTDLFixture)
 		require.NoError(t, err)
 		require.NotNil(t, doc)
 		require.Len(t, doc.DataExtraction.AttributeGroups, 2)

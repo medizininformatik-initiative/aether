@@ -17,6 +17,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/send"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 func TestExecuteSendStep_TransferPrintsOneBasedBinaryProgress(t *testing.T) {
@@ -24,13 +25,13 @@ func TestExecuteSendStep_TransferPrintsOneBasedBinaryProgress(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	jobID := "test-send-progress"
-	jobDir := stageTransferSendInput(t, tmpDir, jobID)
+	jobDir := testhelpers.StageTransferSendInput(t, tmpDir, jobID)
 	require.NoError(t, os.WriteFile(filepath.Join(jobDir, "csv", "second.csv"), []byte("id\n2\n"), 0o600))
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 
-	stop := captureStdoutForTest(t)
-	err := runPipelineStep(models.StepSend, job, jobDir, lib.NewLogger(lib.LogLevelError))
+	stop := testhelpers.CaptureStdoutForTest(t)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, lib.NewLogger(lib.LogLevelError))
 	out := stop()
 	require.NoError(t, err)
 
@@ -62,11 +63,11 @@ func TestSend_S3Upload_SummaryReportsUploadedAndSkippedFilesSeparately(t *testin
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			installMockS3(t)
-			req := s3ResumeRequest(t, "a.csv", "b.csv")
-			seedS3Manifest(t, req, testBucketTarget, s3ResumeJob, req.Files[:tt.recorded]...)
+			testhelpers.InstallMockS3(t)
+			req := testhelpers.S3ResumeRequest(t, "a.csv", "b.csv")
+			seedS3Manifest(t, req, testBucketTarget, testhelpers.S3ResumeJob, req.Files[:tt.recorded]...)
 
-			stop := captureStdoutForTest(t)
+			stop := testhelpers.CaptureStdoutForTest(t)
 			_, err := send.Send(context.Background(), req, lib.NewLogger(lib.LogLevelError))
 			out := stop()
 
@@ -79,12 +80,12 @@ func TestSend_S3Upload_SummaryReportsUploadedAndSkippedFilesSeparately(t *testin
 }
 
 func TestSend_S3Upload_DebugLogCountsUploadedAndSkippedFiles(t *testing.T) {
-	installMockS3(t)
-	req := s3ResumeRequest(t, "a.csv", "b.csv", "c.csv")
-	seedS3Manifest(t, req, testBucketTarget, s3ResumeJob, req.Files[0])
+	testhelpers.InstallMockS3(t)
+	req := testhelpers.S3ResumeRequest(t, "a.csv", "b.csv", "c.csv")
+	seedS3Manifest(t, req, testBucketTarget, testhelpers.S3ResumeJob, req.Files[0])
 	var logs bytes.Buffer
 
-	stop := captureStdoutForTest(t)
+	stop := testhelpers.CaptureStdoutForTest(t)
 	_, err := send.Send(context.Background(), req, lib.NewLoggerWithWriter(lib.LogLevelDebug, &logs))
 	stop()
 
@@ -122,8 +123,8 @@ func runFHIRSendWithFiles(t *testing.T, fileNames ...string) (stdout, logs strin
 	job := createFHIRSendTestJob(server.URL, jobID, tmpDir)
 
 	var logBuf bytes.Buffer
-	stop := captureStdoutForTest(t)
-	err := runPipelineStep(models.StepSend, job, jobDir, lib.NewLoggerWithWriter(lib.LogLevelDebug, &logBuf))
+	stop := testhelpers.CaptureStdoutForTest(t)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, lib.NewLoggerWithWriter(lib.LogLevelDebug, &logBuf))
 	stdout = stop()
 	require.NoError(t, err)
 	return stdout, logBuf.String()
@@ -182,7 +183,7 @@ func runS3SendWithJobDirSetup(t *testing.T, prepare func(jobDir string)) (logs s
 
 	job := createS3SendTestJob(jobID, tmpDir)
 	var logBuf bytes.Buffer
-	require.NoError(t, runPipelineStep(models.StepSend, job, jobDir, lib.NewLoggerWithWriter(lib.LogLevelDebug, &logBuf)))
+	require.NoError(t, testhelpers.RunPipelineStep(models.StepSend, job, jobDir, lib.NewLoggerWithWriter(lib.LogLevelDebug, &logBuf)))
 	return logBuf.String(), mock.UploadedKeys
 }
 

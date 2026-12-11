@@ -13,6 +13,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // useExtractor makes the TORCH import step use fake as its TORCH client.
@@ -28,7 +29,7 @@ func useExtractor(t *testing.T, fake services.Extractor) {
 // content. A job without cohort content has no cohort copy.
 func cohortImportJob(t *testing.T, cohortContent string) *models.PipelineJob {
 	t.Helper()
-	job := newImportJob(t, models.StepTorchImport, models.InputTypeCRTDL, "")
+	job := testhelpers.NewImportJob(t, models.StepTorchImport, models.InputTypeCRTDL, "")
 	jobDir := filepath.Join(job.Config.JobsDir, job.JobID)
 	require.NoError(t, os.MkdirAll(jobDir, 0o755))
 	job.CRTDLPath = filepath.Join(t.TempDir(), "crtdl.json")
@@ -53,13 +54,13 @@ func runCohortTORCHImport(t *testing.T, fake services.Extractor, cohortContent s
 		damage(job.CohortPath)
 	}
 
-	_, err := runImportStep(job, logger, nil, false)
+	_, err := testhelpers.RunImportStep(job, logger, nil, false)
 	return logs.String(), err
 }
 
 func TestImportStep_TorchExtraction_SubmitsPatientIDsOfJobCohort(t *testing.T) {
 	var submitted [][]string
-	fake := extractionMock(nil)
+	fake := testhelpers.ExtractionMock(nil)
 	fake.SubmitFunc = func(_ string, ids []string) (string, error) {
 		submitted = append(submitted, ids)
 		return "http://torch/fhir/__status/job-1", nil
@@ -75,7 +76,7 @@ func TestImportStep_TorchExtraction_SubmitsPatientIDsOfJobCohort(t *testing.T) {
 
 func TestImportStep_TorchExtraction_WithoutCohortSubmitsNoPatientIDs(t *testing.T) {
 	var submitted [][]string
-	fake := extractionMock(nil)
+	fake := testhelpers.ExtractionMock(nil)
 	fake.SubmitFunc = func(_ string, ids []string) (string, error) {
 		submitted = append(submitted, ids)
 		return "http://torch/fhir/__status/job-1", nil
@@ -92,7 +93,7 @@ func TestImportStep_TorchExtraction_WithoutCohortSubmitsNoPatientIDs(t *testing.
 func TestImportStep_TorchExtraction_ResubmitAfterDeadHandleSendsSameIDs(t *testing.T) {
 	var submitted [][]string
 	polls := 0
-	fake := extractionMock(nil)
+	fake := testhelpers.ExtractionMock(nil)
 	fake.SubmitFunc = func(_ string, ids []string) (string, error) {
 		submitted = append(submitted, ids)
 		return "http://torch/fhir/__status/job-1", nil
@@ -121,7 +122,7 @@ func TestImportStep_TorchExtraction_FailsClosedWhenCohortCopyIsUnusable(t *testi
 	for name, damage := range cases {
 		t.Run(name, func(t *testing.T) {
 			submits := 0
-			fake := extractionMock(nil)
+			fake := testhelpers.ExtractionMock(nil)
 			fake.SubmitFunc = func(string, []string) (string, error) {
 				submits++
 				return "http://torch/fhir/__status/job-1", nil
@@ -173,7 +174,7 @@ func TestImportStep_TorchExtraction_CohortJobFailsWithClientThatCannotHidePatien
 			setHandle(job)
 			var logs bytes.Buffer
 
-			_, err := runImportStep(job, lib.NewLoggerWithWriter(lib.LogLevelDebug, &logs), nil, false)
+			_, err := testhelpers.RunImportStep(job, lib.NewLoggerWithWriter(lib.LogLevelDebug, &logs), nil, false)
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "TORCH client cannot hide patient IDs")
@@ -199,7 +200,7 @@ func TestImportStep_TorchExtraction_JobWithoutCohortRunsWithClientThatCannotHide
 }
 
 func TestImportStep_TorchExtraction_MarksClientOfCohortJobBeforeSubmit(t *testing.T) {
-	fake := extractionMock(nil)
+	fake := testhelpers.ExtractionMock(nil)
 	marksAtSubmit := -1
 	fake.SubmitFunc = func(string, []string) (string, error) {
 		marksAtSubmit = fake.MarkCohortJobCalls

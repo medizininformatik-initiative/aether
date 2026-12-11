@@ -14,23 +14,8 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
-
-const cancelTestTORCHJobID = "torch-job-7"
-
-// persistTORCHExtractionJob writes a job whose torch step waits for the TORCH
-// job cancelTestTORCHJobID on the server at baseURL.
-func persistTORCHExtractionJob(t *testing.T, baseURL string) *models.PipelineJob {
-	t.Helper()
-	job := seamJobWithSteps(t, []models.StepName{models.StepTorchImport, models.StepDIMP}, nil)
-	job.InputType = models.InputTypeCRTDL
-	job.Steps[0] = models.StartStep(job.Steps[0])
-	job.Config.Services.TORCH = models.TORCHConfig{BaseURL: baseURL}
-	job.TORCHExtractionURL = baseURL + "/fhir/__status/" + cancelTestTORCHJobID
-	job.TORCHJobID = cancelTestTORCHJobID
-	require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
-	return job
-}
 
 func TestStopJobAndCancelExtraction_CancelsTORCHJob(t *testing.T) {
 	var cancelPath atomic.Value
@@ -38,12 +23,12 @@ func TestStopJobAndCancelExtraction_CancelsTORCHJob(t *testing.T) {
 		cancelPath.Store(r.URL.Path)
 	}))
 	defer server.Close()
-	job := persistTORCHExtractionJob(t, server.URL)
+	job := testhelpers.PersistTORCHExtractionJob(t, server.URL)
 
-	_, err := pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())
+	_, err := pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())
 
 	require.NoError(t, err)
-	assert.Equal(t, "/fhir/Task/"+cancelTestTORCHJobID+"/$cancel", cancelPath.Load())
+	assert.Equal(t, "/fhir/Task/"+testhelpers.CancelTestTORCHJobID+"/$cancel", cancelPath.Load())
 	reloaded, err := pipeline.LoadJob(job.Config.JobsDir, job.JobID)
 	require.NoError(t, err)
 	assert.Equal(t, models.JobStatusStopped, reloaded.Status)
@@ -52,9 +37,9 @@ func TestStopJobAndCancelExtraction_CancelsTORCHJob(t *testing.T) {
 func TestStopJobAndCancelExtraction_ClearsHandleAfterCancel(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer server.Close()
-	job := persistTORCHExtractionJob(t, server.URL)
+	job := testhelpers.PersistTORCHExtractionJob(t, server.URL)
 
-	require.NoError(t, stopErr(pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())))
+	require.NoError(t, stopErr(pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())))
 
 	reloaded, err := pipeline.LoadJob(job.Config.JobsDir, job.JobID)
 	require.NoError(t, err)
@@ -68,14 +53,14 @@ func TestStopJobAndCancelExtraction_FailedCancelKeepsHandle(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer server.Close()
-	job := persistTORCHExtractionJob(t, server.URL)
+	job := testhelpers.PersistTORCHExtractionJob(t, server.URL)
 
-	_, err := pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())
+	_, err := pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())
 
 	require.Error(t, err)
 	reloaded, err := pipeline.LoadJob(job.Config.JobsDir, job.JobID)
 	require.NoError(t, err)
-	assert.Equal(t, cancelTestTORCHJobID, reloaded.TORCHJobID)
+	assert.Equal(t, testhelpers.CancelTestTORCHJobID, reloaded.TORCHJobID)
 }
 
 func TestStopJobAndCancelExtraction_FailedCancelStillStops(t *testing.T) {
@@ -85,11 +70,11 @@ func TestStopJobAndCancelExtraction_FailedCancelStillStops(t *testing.T) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer server.Close()
-	job := persistTORCHExtractionJob(t, server.URL)
+	job := testhelpers.PersistTORCHExtractionJob(t, server.URL)
 	job.Config.Retry = models.RetryConfig{MaxAttempts: 3, InitialBackoffMs: 1, MaxBackoffMs: 1}
 	require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
 
-	_, err := pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())
+	_, err := pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())
 
 	assert.Error(t, err)
 	assert.EqualValues(t, 1, requests.Load(), "the stop must not wait for retries")
@@ -137,11 +122,11 @@ func TestStopJobAndCancelExtraction_NoTORCHExtractionSendsNoRequest(t *testing.T
 				requests.Add(1)
 			}))
 			defer server.Close()
-			job := persistTORCHExtractionJob(t, server.URL)
+			job := testhelpers.PersistTORCHExtractionJob(t, server.URL)
 			tt.modify(job)
 			require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
 
-			_, err := pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())
+			_, err := pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())
 
 			require.NoError(t, err)
 			assert.Zero(t, requests.Load())
@@ -157,16 +142,16 @@ func TestStopJobAndCancelExtraction_StopsJobThatIsNotInProgress(t *testing.T) {
 		t.Run(string(status), func(t *testing.T) {
 			var cancels atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/fhir/Task/"+cancelTestTORCHJobID+"/$cancel" {
+				if r.URL.Path == "/fhir/Task/"+testhelpers.CancelTestTORCHJobID+"/$cancel" {
 					cancels.Add(1)
 				}
 			}))
 			defer server.Close()
-			job := persistTORCHExtractionJob(t, server.URL)
+			job := testhelpers.PersistTORCHExtractionJob(t, server.URL)
 			job.Status = status
 			require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
 
-			_, err := pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())
+			_, err := pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())
 
 			require.NoError(t, err)
 			assert.EqualValues(t, 1, cancels.Load())
@@ -185,11 +170,11 @@ func TestStopJobAndCancelExtraction_EndedJobIsAnError(t *testing.T) {
 				requests.Add(1)
 			}))
 			defer server.Close()
-			job := persistTORCHExtractionJob(t, server.URL)
+			job := testhelpers.PersistTORCHExtractionJob(t, server.URL)
 			job.Status = status
 			require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
 
-			_, err := pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())
+			_, err := pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())
 
 			var ended *pipeline.JobEndedError
 			require.ErrorAs(t, err, &ended)
@@ -209,12 +194,12 @@ func TestStopJobAndCancelExtraction_UnresponsiveTORCHEndsAfterCancelTimeout(t *t
 	}))
 	defer server.Close()
 	defer close(release)
-	job := persistTORCHExtractionJob(t, server.URL)
+	job := testhelpers.PersistTORCHExtractionJob(t, server.URL)
 
 	result := make(chan error, 1)
 	start := time.Now()
 	go func() {
-		result <- stopErr(pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, seamLogger()))
+		result <- stopErr(pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger()))
 	}()
 
 	select {
@@ -236,9 +221,9 @@ func TestStopIdleJob_TORCHJobThatNoLongerRunsIsNoError(t *testing.T) {
 				w.WriteHeader(code)
 			}))
 			defer server.Close()
-			job := persistTORCHExtractionJob(t, server.URL)
+			job := testhelpers.PersistTORCHExtractionJob(t, server.URL)
 
-			err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())
+			err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())
 
 			require.NoError(t, err)
 			reloaded, err := pipeline.LoadJob(job.Config.JobsDir, job.JobID)
@@ -258,7 +243,7 @@ func TestStopIdleJob_UnresponsiveOAuth2IssuerEndsAfterCancelTimeout(t *testing.T
 	defer close(release)
 	torch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer torch.Close()
-	job := persistTORCHExtractionJob(t, torch.URL)
+	job := testhelpers.PersistTORCHExtractionJob(t, torch.URL)
 	job.Config.Services.TORCH.Auth = models.AuthConfig{
 		OAuthIssuerURI: issuer.URL, OAuthClientID: "aether", OAuthClientSecret: "secret",
 	}
@@ -267,7 +252,7 @@ func TestStopIdleJob_UnresponsiveOAuth2IssuerEndsAfterCancelTimeout(t *testing.T
 
 	result := make(chan error, 1)
 	go func() {
-		result <- pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())
+		result <- pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())
 	}()
 
 	select {

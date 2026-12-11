@@ -15,13 +15,14 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 func TestStopIdleJob_ConflictMarksTORCHJobAsEnded(t *testing.T) {
-	job, cancels := idleJobWithStatus(t, models.JobStatusInProgress, http.StatusConflict)
+	job, cancels := testhelpers.IdleJobWithStatus(t, models.JobStatusInProgress, http.StatusConflict)
 	jobsDir := job.Config.JobsDir
 
-	require.NoError(t, pipeline.StopIdleJob(context.Background(), jobsDir, job.JobID, seamLogger()))
+	require.NoError(t, pipeline.StopIdleJob(context.Background(), jobsDir, job.JobID, testhelpers.SeamLogger()))
 
 	running, err := pipeline.RunningTORCHJobID(jobsDir, job.JobID)
 	require.NoError(t, err)
@@ -30,7 +31,7 @@ func TestStopIdleJob_ConflictMarksTORCHJobAsEnded(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, unattended)
 
-	require.NoError(t, pipeline.StopIdleJob(context.Background(), jobsDir, job.JobID, seamLogger()))
+	require.NoError(t, pipeline.StopIdleJob(context.Background(), jobsDir, job.JobID, testhelpers.SeamLogger()))
 	assert.EqualValues(t, 1, cancels.Load())
 }
 
@@ -38,29 +39,29 @@ func TestStopIdleJob_ConflictMarksTORCHJobAsEnded(t *testing.T) {
 // status URL tells that the TORCH job still runs.
 func TestStopIdleJob_NotFoundCancelKeepsHandleIfTORCHJobStillRuns(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/fhir/__status/"+cancelTestTORCHJobID {
+		if r.Method == http.MethodGet && r.URL.Path == "/fhir/__status/"+testhelpers.CancelTestTORCHJobID {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(server.Close)
-	job := persistTORCHExtractionJob(t, server.URL)
+	job := testhelpers.PersistTORCHExtractionJob(t, server.URL)
 	jobsDir := job.Config.JobsDir
 
-	err := pipeline.StopIdleJob(context.Background(), jobsDir, job.JobID, seamLogger())
+	err := pipeline.StopIdleJob(context.Background(), jobsDir, job.JobID, testhelpers.SeamLogger())
 
 	require.Error(t, err)
 	running, err := pipeline.RunningTORCHJobID(jobsDir, job.JobID)
 	require.NoError(t, err)
-	assert.Equal(t, cancelTestTORCHJobID, running)
+	assert.Equal(t, testhelpers.CancelTestTORCHJobID, running)
 }
 
 func TestStopJobAndCancelExtraction_CancelledTORCHJobDoesNotRunIfHandleStays(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	t.Cleanup(server.Close)
-	job := persistTORCHExtractionJob(t, server.URL)
-	failSaveOnNth(t, 2) // the stop is the first save, the removal of the handle the second
+	job := testhelpers.PersistTORCHExtractionJob(t, server.URL)
+	testhelpers.FailSaveOnNth(t, 2) // the stop is the first save, the removal of the handle the second
 
 	var logs bytes.Buffer
 
@@ -76,8 +77,8 @@ func TestStopJobAndCancelExtraction_WarnsIfEndedTORCHJobIsNotRecorded(t *testing
 		w.WriteHeader(http.StatusConflict)
 	}))
 	t.Cleanup(server.Close)
-	job := persistTORCHExtractionJob(t, server.URL)
-	failSaveOnNth(t, 2) // the stop is the first save, the record of the ended TORCH job the second
+	job := testhelpers.PersistTORCHExtractionJob(t, server.URL)
+	testhelpers.FailSaveOnNth(t, 2) // the stop is the first save, the record of the ended TORCH job the second
 	var logs bytes.Buffer
 
 	running, err := pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, lib.NewLoggerWithWriter(lib.LogLevelWarn, &logs))
@@ -94,10 +95,10 @@ func TestStopIdleJob_NotFoundCancelKeepsHandleIfStatusIsUnknown(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(server.Close)
-	job := persistTORCHExtractionJob(t, server.URL)
+	job := testhelpers.PersistTORCHExtractionJob(t, server.URL)
 	unreachable := httptest.NewServer(http.NotFoundHandler())
 	unreachable.Close()
-	job.TORCHExtractionURL = unreachable.URL + "/fhir/__status/" + cancelTestTORCHJobID
+	job.TORCHExtractionURL = unreachable.URL + "/fhir/__status/" + testhelpers.CancelTestTORCHJobID
 	require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
 	var logs bytes.Buffer
 
@@ -106,7 +107,7 @@ func TestStopIdleJob_NotFoundCancelKeepsHandleIfStatusIsUnknown(t *testing.T) {
 	require.Error(t, err)
 	running, err := pipeline.RunningTORCHJobID(job.Config.JobsDir, job.JobID)
 	require.NoError(t, err)
-	assert.Equal(t, cancelTestTORCHJobID, running)
+	assert.Equal(t, testhelpers.CancelTestTORCHJobID, running)
 	assert.Contains(t, logs.String(), "Could not check if the TORCH job exists")
 }
 
@@ -120,9 +121,9 @@ func TestStopIdleJob_EndedMarkDoesNotHideALaterTORCHJob(t *testing.T) {
 		w.WriteHeader(http.StatusConflict)
 	}))
 	t.Cleanup(server.Close)
-	job := persistTORCHExtractionJob(t, server.URL)
+	job := testhelpers.PersistTORCHExtractionJob(t, server.URL)
 	jobsDir := job.Config.JobsDir
-	require.NoError(t, pipeline.StopIdleJob(context.Background(), jobsDir, job.JobID, seamLogger()))
+	require.NoError(t, pipeline.StopIdleJob(context.Background(), jobsDir, job.JobID, testhelpers.SeamLogger()))
 
 	pipeline.ResetStoppedJobsForTesting()
 	resubmitted, err := pipeline.LoadJob(jobsDir, job.JobID)
@@ -135,7 +136,7 @@ func TestStopIdleJob_EndedMarkDoesNotHideALaterTORCHJob(t *testing.T) {
 	running, err := pipeline.RunningTORCHJobID(jobsDir, job.JobID)
 	require.NoError(t, err)
 	assert.Equal(t, "torch-job-8", running)
-	require.NoError(t, pipeline.StopIdleJob(context.Background(), jobsDir, job.JobID, seamLogger()))
+	require.NoError(t, pipeline.StopIdleJob(context.Background(), jobsDir, job.JobID, testhelpers.SeamLogger()))
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Contains(t, cancelPaths, "/fhir/Task/torch-job-8/$cancel")
@@ -153,7 +154,7 @@ func conflictServer(t *testing.T, taskStatus string) *httptest.Server {
 func conflictServerWithCodings(t *testing.T, codings string) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/fhir/Task/"+cancelTestTORCHJobID {
+		if r.Method == http.MethodGet && r.URL.Path == "/fhir/Task/"+testhelpers.CancelTestTORCHJobID {
 			w.Header().Set("Content-Type", "application/fhir+json")
 			_, _ = fmt.Fprintf(w, `{"resourceType":"Task","businessStatus":{"coding":[%s]}}`, codings)
 			return
@@ -169,9 +170,9 @@ func conflictServerWithCodings(t *testing.T, codings string) *httptest.Server {
 func TestStopIdleJob_ConflictRemovesHandleOfTORCHJobWithoutResult(t *testing.T) {
 	for _, taskStatus := range []string{"FAILED", "DELETED"} {
 		t.Run(taskStatus, func(t *testing.T) {
-			job := persistTORCHExtractionJob(t, conflictServer(t, taskStatus).URL)
+			job := testhelpers.PersistTORCHExtractionJob(t, conflictServer(t, taskStatus).URL)
 
-			err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())
+			err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())
 
 			require.NoError(t, err)
 			reloaded, err := pipeline.LoadJob(job.Config.JobsDir, job.JobID)
@@ -189,20 +190,20 @@ func TestStopIdleJob_ConflictRemovesHandleOfTORCHJobWithoutResult(t *testing.T) 
 func TestStopIdleJob_ConflictKeepsHandleOfCompletedTORCHJob(t *testing.T) {
 	server := conflictServerWithCodings(t,
 		`{"system":"http://example.org/other","code":"FAILED"},{"system":"https://medizininformatik-initiative.de/torch/job-status","code":"COMPLETED"}`)
-	job := persistTORCHExtractionJob(t, server.URL)
+	job := testhelpers.PersistTORCHExtractionJob(t, server.URL)
 
-	err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())
+	err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())
 
 	require.NoError(t, err)
 	reloaded, err := pipeline.LoadJob(job.Config.JobsDir, job.JobID)
 	require.NoError(t, err)
-	assert.Equal(t, cancelTestTORCHJobID, reloaded.TORCHJobID)
-	assert.Equal(t, cancelTestTORCHJobID, reloaded.EndedTORCHJobID)
+	assert.Equal(t, testhelpers.CancelTestTORCHJobID, reloaded.TORCHJobID)
+	assert.Equal(t, testhelpers.CancelTestTORCHJobID, reloaded.EndedTORCHJobID)
 }
 
 func TestStopJobAndCancelExtraction_WarnsIfHandleOfTORCHJobWithoutResultStays(t *testing.T) {
-	job := persistTORCHExtractionJob(t, conflictServer(t, "FAILED").URL)
-	failSaveOnNth(t, 2) // the stop is the first save, the removal of the handle the second
+	job := testhelpers.PersistTORCHExtractionJob(t, conflictServer(t, "FAILED").URL)
+	testhelpers.FailSaveOnNth(t, 2) // the stop is the first save, the removal of the handle the second
 	var logs bytes.Buffer
 
 	_, err := pipeline.StopJobAndCancelExtraction(context.Background(), job.Config.JobsDir, job.JobID, lib.NewLoggerWithWriter(lib.LogLevelWarn, &logs))

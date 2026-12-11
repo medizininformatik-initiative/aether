@@ -15,6 +15,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 type urlDownload func(url, destDir string, httpClient *services.HTTPClient, logger *lib.Logger, compress bool) ([]models.FHIRDataFile, error)
@@ -55,7 +56,7 @@ func TestURLDownload_ReportsWriteErrorFromClose(t *testing.T) {
 			require.NoError(t, os.Symlink("/dev/full", destPath))
 			var logs strings.Builder
 			logger := lib.NewLoggerWithWriter(lib.LogLevelInfo, &logs)
-			stop := captureStdoutForTest(t)
+			stop := testhelpers.CaptureStdoutForTest(t)
 
 			files, err := download(server.URL+"/Patient.ndjson", destDir, services.DefaultHTTPClient(), logger, true)
 
@@ -91,7 +92,7 @@ func TestURLDownload_SpinnerShowsResult(t *testing.T) {
 	for name, download := range urlDownloads {
 		for caseName, tc := range cases {
 			t.Run(name+"/"+caseName, func(t *testing.T) {
-				stop := captureStdoutForTest(t)
+				stop := testhelpers.CaptureStdoutForTest(t)
 				_, _ = download(server.URL+tc.path, t.TempDir(), services.DefaultHTTPClient(), lib.NewLogger(lib.LogLevelError), false)
 				assert.Contains(t, stop(), tc.mark)
 			})
@@ -107,7 +108,7 @@ func TestURLDownload_FileSizeIsCompressedSize(t *testing.T) {
 	for name, download := range urlDownloads {
 		t.Run(name, func(t *testing.T) {
 			destDir := t.TempDir()
-			stop := captureStdoutForTest(t)
+			stop := testhelpers.CaptureStdoutForTest(t)
 
 			files, err := download(server.URL+"/Patient.ndjson", destDir, services.DefaultHTTPClient(), lib.NewLogger(lib.LogLevelError), true)
 
@@ -147,7 +148,7 @@ func TestDownloadFromURL_LogsCompletionOnlyForReceivedBytes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var logs strings.Builder
 			logger := lib.NewLoggerWithWriter(lib.LogLevelInfo, &logs)
-			stop := captureStdoutForTest(t)
+			stop := testhelpers.CaptureStdoutForTest(t)
 
 			_, _ = services.DownloadFromURL(server.URL+tc.path, t.TempDir(), services.DefaultHTTPClient(), logger, true, false, "")
 

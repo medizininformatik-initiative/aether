@@ -21,6 +21,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/send"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 func TestExecuteSendStep_Success(t *testing.T) {
@@ -65,10 +66,10 @@ func TestExecuteSendStep_Success(t *testing.T) {
 	ndjsonContent := `{"resourceType":"Patient","id":"1"}` + "\n"
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "Patient.ndjson"), []byte(ndjsonContent), 0644))
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// 2 Binary resources + 1 DocumentReference = 3 PUT requests
@@ -152,7 +153,7 @@ func TestExecuteSendStep_Success(t *testing.T) {
 }
 
 func TestExecuteSendStep_TransferResumeReusesIDsOfTheFailedRun(t *testing.T) {
-	server := newTransferServer(t)
+	server := testhelpers.NewTransferServer(t)
 
 	tmpDir := t.TempDir()
 	jobID := "test-send-resume-job"
@@ -162,19 +163,19 @@ func TestExecuteSendStep_TransferResumeReusesIDsOfTheFailedRun(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "A.csv"), []byte("id\n1\n"), 0644))
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "B.csv"), []byte("id\n2\n"), 0644))
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelError)
 
-	server.startRun(2, false)
-	require.Error(t, runPipelineStep(models.StepSend, job, jobDir, logger))
-	firstRun := server.binaryIDs()
+	server.StartRun(2, false)
+	require.Error(t, testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger))
+	firstRun := server.BinaryIDs()
 	require.Len(t, firstRun, 2)
 
-	server.startRun(0, false)
-	require.NoError(t, runPipelineStep(models.StepSend, job, jobDir, logger))
+	server.StartRun(0, false)
+	require.NoError(t, testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger))
 
-	assert.Equal(t, firstRun[1:], server.binaryIDs())
-	assert.Len(t, server.documentReferencePaths(), 1)
+	assert.Equal(t, firstRun[1:], server.BinaryIDs())
+	assert.Len(t, server.DocumentReferencePaths(), 1)
 }
 
 func TestExecuteSendStep_ZipContentVerification(t *testing.T) {
@@ -203,9 +204,9 @@ func TestExecuteSendStep_ZipContentVerification(t *testing.T) {
 	originalContent := "id,name\n1,Alice\n2,Bob\n"
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "data.csv"), []byte(originalContent), 0644))
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Verify the captured Binary resource
@@ -254,9 +255,9 @@ func TestExecuteSendStep_ContentTypeMapping(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "data.csv"), []byte("id\n1\n"), 0644))
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "data.parquet"), []byte("parquet-content"), 0644))
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// 3 Binaries + 1 DocumentReference = 4 requests
@@ -290,9 +291,9 @@ func TestExecuteSendStep_ServerError(t *testing.T) {
 	require.NoError(t, os.MkdirAll(inputDir, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "test.csv"), []byte("data"), 0644))
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to upload Binary")
 }
@@ -304,9 +305,9 @@ func TestExecuteSendStep_NoFiles(t *testing.T) {
 	inputDir := filepath.Join(jobDir, "csv")
 	require.NoError(t, os.MkdirAll(inputDir, 0755))
 
-	job := createSendTestJob("http://unused", jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob("http://unused", jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no files found")
 }
@@ -340,7 +341,7 @@ func TestExecuteSendStep_InvalidConfig(t *testing.T) {
 	}
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "url is required")
 }
@@ -379,7 +380,7 @@ func TestExecuteSendStep_NotEnabled(t *testing.T) {
 	}
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	// Should succeed by skipping (not an error)
 	assert.NoError(t, err)
 }
@@ -395,9 +396,9 @@ func TestExecuteSendStep_InputDirNotExists(t *testing.T) {
 	jobDir := filepath.Join(tmpDir, jobID)
 	// Deliberately NOT creating the input directory
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to list input files")
 }
@@ -428,9 +429,9 @@ func TestExecuteSendStep_DocumentReferenceUploadError(t *testing.T) {
 	require.NoError(t, os.MkdirAll(inputDir, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "test.csv"), []byte("data"), 0644))
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to upload DocumentReference")
 }
@@ -461,9 +462,9 @@ func TestExecuteSendStep_JsonFile(t *testing.T) {
 	}`
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "bundle.json"), []byte(bundleContent), 0644))
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// All files are now zipped - JSON files get application/zip
@@ -511,9 +512,9 @@ func TestExecuteSendStep_AllJsonFilesZipped(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "config.json"), []byte(`{"type": "config"}`), 0644))
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "invalid.json"), []byte(`{not valid json}`), 0644))
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Count Binary resources with application/zip
@@ -549,9 +550,9 @@ func TestExecuteSendStep_SubdirectoryFiles(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "root.csv"), []byte("data"), 0644))
 	require.NoError(t, os.WriteFile(filepath.Join(subDir, "nested.csv"), []byte("nested"), 0644))
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Should process 2 files (root.csv + nested.csv) -> 2 Binaries + 1 DocumentReference
@@ -579,9 +580,9 @@ func TestExecuteSendStep_ServerNonRetryableError(t *testing.T) {
 	require.NoError(t, os.MkdirAll(inputDir, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "test.csv"), []byte("data"), 0644))
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to upload Binary")
 
@@ -618,9 +619,9 @@ func TestExecuteSendStep_UnknownFileExtension(t *testing.T) {
 	// Create a file with unknown extension
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "data.xyz"), []byte("some data"), 0644))
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	var binaryResource map[string]any
@@ -658,9 +659,9 @@ func TestExecuteSendStep_FileReadError(t *testing.T) {
 	// Restore permissions after test
 	defer func() { _ = os.Chmod(testFile, 0644) }()
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to process")
 }
@@ -694,9 +695,9 @@ func TestExecuteSendStep_CompressedNdjsonFile(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, compressedWriter.Close())
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err = runPipelineStep(models.StepSend, job, jobDir, logger)
+	err = testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Verify the Binary was created with zip content type
@@ -760,9 +761,9 @@ func TestExecuteSendStep_CompressedJsonFile(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, compressedWriter.Close())
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err = runPipelineStep(models.StepSend, job, jobDir, logger)
+	err = testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Verify the Binary was created
@@ -798,9 +799,9 @@ func TestExecuteSendStep_UnreadableFile(t *testing.T) {
 	require.NoError(t, os.Chmod(testFile, 0000))
 	defer func() { _ = os.Chmod(testFile, 0644) }()
 
-	job := createSendTestJob(server.URL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(server.URL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	// Should fail when trying to read the file to process it
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to process")
@@ -822,9 +823,9 @@ func TestExecuteSendStep_ConnectionRefused(t *testing.T) {
 	require.NoError(t, os.MkdirAll(inputDir, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(inputDir, "test.csv"), []byte("data"), 0644))
 
-	job := createSendTestJob(unreachableURL, jobID, tmpDir)
+	job := testhelpers.CreateSendTestJob(unreachableURL, jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to upload Binary")
 
@@ -838,40 +839,6 @@ func TestExecuteSendStep_ConnectionRefused(t *testing.T) {
 	}
 	require.NotNil(t, sendStep)
 	assert.Equal(t, models.ErrorTypeTransient, sendStep.LastError.Type)
-}
-
-func createSendTestJob(serverURL, jobID, jobsDir string) *models.PipelineJob {
-	return &models.PipelineJob{
-		JobID:       jobID,
-		InputSource: "/tmp/test",
-		InputType:   models.InputTypeLocal,
-		Status:      models.JobStatusInProgress,
-		CurrentStep: string(models.StepSend),
-		Config: models.ProjectConfig{
-			Pipeline: models.PipelineConfig{
-				EnabledSteps: []models.StepName{
-					models.StepLocalImport,
-					models.StepFlattening,
-					models.StepSend,
-				},
-			},
-			Services: models.ServiceConfig{
-				Send: models.SendConfig{
-					URL:    serverURL,
-					SendAs: models.SendModeTransferLoad,
-					Transfer: models.TransferConfig{
-						ProjectIdentifier:      "TEST-PROJECT",
-						OrganizationIdentifier: "test.hospital.de",
-					},
-				},
-			},
-			Retry:   FastRetryConfig(),
-			JobsDir: jobsDir,
-		},
-		Steps: []models.PipelineStep{
-			{Name: models.StepSend, Status: models.StepStatusPending},
-		},
-	}
 }
 
 func createSendTestJobWithAuth(serverURL, jobID, jobsDir string, auth models.AuthConfig) *models.PipelineJob {
@@ -900,7 +867,7 @@ func createSendTestJobWithAuth(serverURL, jobID, jobsDir string, auth models.Aut
 					},
 				},
 			},
-			Retry:   FastRetryConfig(),
+			Retry:   testhelpers.FastRetryConfig(),
 			JobsDir: jobsDir,
 		},
 		Steps: []models.PipelineStep{
@@ -931,7 +898,7 @@ func TestExecuteSendStep_BasicAuth(t *testing.T) {
 	})
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Verify Basic Auth header was sent
@@ -990,7 +957,7 @@ func TestExecuteSendStep_OAuth2(t *testing.T) {
 	})
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Verify Bearer token was sent
@@ -1020,7 +987,7 @@ func TestExecuteSendStep_NoAuth(t *testing.T) {
 	job := createSendTestJobWithAuth(server.URL, jobID, tmpDir, models.AuthConfig{})
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// No Authorization header should be sent
@@ -1059,7 +1026,7 @@ func TestExecuteSendStep_OAuth2TokenError(t *testing.T) {
 	})
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to get OAuth2 token")
 }
@@ -1101,7 +1068,7 @@ func TestExecuteSendStep_OAuth2TokenCaching(t *testing.T) {
 	})
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job1, jobDir1, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job1, jobDir1, logger)
 	require.NoError(t, err)
 
 	firstRequestCount := tokenRequestCount
@@ -1119,7 +1086,7 @@ func TestExecuteSendStep_OAuth2TokenCaching(t *testing.T) {
 		OAuthClientSecret: "test-secret",
 	})
 
-	err = runPipelineStep(models.StepSend, job2, jobDir2, logger)
+	err = testhelpers.RunPipelineStep(models.StepSend, job2, jobDir2, logger)
 	require.NoError(t, err)
 
 	// The second execution should not have requested a new token (cached)
@@ -1162,7 +1129,7 @@ func TestExecuteSendStep_OAuth2TokenInvalidJSON(t *testing.T) {
 	})
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to get OAuth2 token")
 }
@@ -1201,7 +1168,7 @@ func TestExecuteSendStep_OAuth2TokenMissingAccessToken(t *testing.T) {
 	})
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to get OAuth2 token")
 }
@@ -1241,7 +1208,7 @@ func TestExecuteSendStep_OAuth2TokenShortExpiry(t *testing.T) {
 	})
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// With short-lived token, each PUT request may need a new token
@@ -1295,7 +1262,7 @@ func TestExecuteSendStep_FHIR_Success(t *testing.T) {
 	job := createFHIRSendTestJob(server.URL, jobID, tmpDir)
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Verify transaction bundles were sent
@@ -1364,7 +1331,7 @@ func TestExecuteSendStep_FHIR_CoreFilesFirst(t *testing.T) {
 	job := createFHIRSendTestJob(server.URL, jobID, tmpDir)
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// core file should be processed first
@@ -1410,7 +1377,7 @@ func TestExecuteSendStep_FHIR_CompressedFiles(t *testing.T) {
 	job := createFHIRSendTestJob(server.URL, jobID, tmpDir)
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err = runPipelineStep(models.StepSend, job, jobDir, logger)
+	err = testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Should have received 2 resources
@@ -1436,7 +1403,7 @@ func TestExecuteSendStep_FHIR_NoFiles(t *testing.T) {
 	job := createFHIRSendTestJob(server.URL, jobID, tmpDir)
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no NDJSON files found")
 }
@@ -1461,7 +1428,7 @@ func TestExecuteSendStep_FHIR_ServerError(t *testing.T) {
 	job.Config.Retry.MaxAttempts = 1
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to upload")
 
@@ -1496,7 +1463,7 @@ func TestExecuteSendStep_FHIR_BadRequest(t *testing.T) {
 	job := createFHIRSendTestJob(server.URL, jobID, tmpDir)
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 
 	// Check that step has non-transient error type for 400 errors
@@ -1532,7 +1499,7 @@ func TestExecuteSendStep_FHIR_WithAuth(t *testing.T) {
 	job := createFHIRSendTestJobWithAuth(server.URL, jobID, tmpDir, "fhiruser", "fhirpass")
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Verify Basic Auth header was sent
@@ -1574,7 +1541,7 @@ func TestExecuteSendStep_FHIR_InvalidConfig(t *testing.T) {
 	}
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must use http or https scheme")
 }
@@ -1593,7 +1560,7 @@ func TestExecuteSendStep_FHIR_InputDirNotExists(t *testing.T) {
 	job := createFHIRSendTestJob(server.URL, jobID, tmpDir)
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to list NDJSON files")
 }
@@ -1641,7 +1608,7 @@ func TestExecuteSendStep_FHIR_CoreAndCompressed(t *testing.T) {
 	job := createFHIRSendTestJob(server.URL, jobID, tmpDir)
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err = runPipelineStep(models.StepSend, job, jobDir, logger)
+	err = testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Core file (even compressed) should be processed first
@@ -1669,7 +1636,7 @@ func TestExecuteSendStep_S3_Success(t *testing.T) {
 
 	job := createS3SendTestJob(jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Verify files were uploaded
@@ -1717,7 +1684,7 @@ func TestExecuteSendStep_S3_NoFiles(t *testing.T) {
 
 	job := createS3SendTestJob(jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no files found")
 }
@@ -1741,7 +1708,7 @@ func TestExecuteSendStep_S3_UploadError(t *testing.T) {
 
 	job := createS3SendTestJob(jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to upload")
 
@@ -1780,13 +1747,13 @@ func TestExecuteSendStep_S3_ManifestRetry(t *testing.T) {
 
 	// Pre-create a manifest that shows file1 already uploaded
 	manifest := models.NewSendManifest(jobID, models.SendTarget{Bucket: "test-bucket", Region: "eu-central-1"})
-	manifest.Record("Patient.ndjson", rawSHA256(t, file1))
+	manifest.Record("Patient.ndjson", testhelpers.RawSHA256(t, file1))
 	manifestPath := models.GetUploadManifestPath(jobDir)
 	require.NoError(t, models.SaveSendManifest(manifest, manifestPath))
 
 	job := createS3SendTestJob(jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	// Only the second file should have been uploaded
@@ -1825,7 +1792,7 @@ func TestExecuteSendStep_S3_SubdirectoryFiles(t *testing.T) {
 
 	job := createS3SendTestJob(jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.NoError(t, err)
 
 	assert.Len(t, mock.UploadedKeys, 2)
@@ -1870,7 +1837,7 @@ func TestExecuteSendStep_S3_InvalidConfig(t *testing.T) {
 	}
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "bucket is required")
 }
@@ -1894,7 +1861,7 @@ func TestExecuteSendStep_S3_TransientError(t *testing.T) {
 
 	job := createS3SendTestJob(jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 
 	// Error should be classified as transient
@@ -1966,7 +1933,7 @@ func createFHIRSendTestJob(serverURL, jobID, jobsDir string) *models.PipelineJob
 					BatchSize: 100,
 				},
 			},
-			Retry:   FastRetryConfig(),
+			Retry:   testhelpers.FastRetryConfig(),
 			JobsDir: jobsDir,
 		},
 		Steps: []models.PipelineStep{
@@ -2001,7 +1968,7 @@ func createFHIRSendTestJobWithAuth(serverURL, jobID, jobsDir, username, password
 					},
 				},
 			},
-			Retry:   FastRetryConfig(),
+			Retry:   testhelpers.FastRetryConfig(),
 			JobsDir: jobsDir,
 		},
 		Steps: []models.PipelineStep{
@@ -2041,7 +2008,7 @@ func TestExecuteSendStep_UnknownSendMode(t *testing.T) {
 	}
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	// The validation rejects unknown modes with this message
 	assert.Contains(t, err.Error(), "invalid send send_as")
@@ -2080,7 +2047,7 @@ func TestExecuteSendStep_FHIR_FileOpenError(t *testing.T) {
 	job := createFHIRSendTestJob(server.URL, jobID, tmpDir)
 
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to open")
 
@@ -2116,7 +2083,7 @@ func TestExecuteSendStep_FHIR_RetryableServerErrorClassifiedTransient(t *testing
 	job.Config.Retry = models.RetryConfig{MaxAttempts: 2, InitialBackoffMs: 1, MaxBackoffMs: 5}
 
 	logger := lib.NewLogger(lib.LogLevelError)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 
 	var sendStep *models.PipelineStep
@@ -2171,7 +2138,7 @@ func TestExecuteSendStep_S3_UploaderFactoryError(t *testing.T) {
 
 	job := createS3SendTestJob(jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to create S3 uploader")
 }
@@ -2190,7 +2157,7 @@ func TestExecuteSendStep_S3_NonExistentInputDir(t *testing.T) {
 
 	job := createS3SendTestJob(jobID, tmpDir)
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	err := runPipelineStep(models.StepSend, job, jobDir, logger)
+	err := testhelpers.RunPipelineStep(models.StepSend, job, jobDir, logger)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to list input files")
 }

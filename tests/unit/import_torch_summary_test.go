@@ -14,6 +14,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
 	"github.com/medizininformatik-initiative/aether/internal/services/servicestest"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 const importSummaryRaw = `{"Num-Cohort-Patients":1250,"Num-Final-Patients":830,"Patient-Exclusions":{"CONSENT_FETCH":412,"DIRECT_LOAD":5,"CASCADING_DELETE":3}}`
@@ -45,30 +46,19 @@ func runTORCHImport(t *testing.T, fake *servicestest.MockExtractor, inputType mo
 	})
 	t.Cleanup(pipeline.ResetExtractorFactory)
 
-	job := newImportJob(t, models.StepTorchImport, inputType, source)
+	job := testhelpers.NewImportJob(t, models.StepTorchImport, inputType, source)
 	require.NoError(t, os.MkdirAll(filepath.Join(job.Config.JobsDir, job.JobID), 0o755))
 	if inputType == models.InputTypeCRTDL {
 		job.CRTDLPath = filepath.Join(t.TempDir(), "crtdl.json")
 		require.NoError(t, os.WriteFile(job.CRTDLPath, []byte(`{"resourceType":"Parameters"}`), 0o644))
 	}
 
-	_, err := runImportStep(job, logger, nil, false)
+	_, err := testhelpers.RunImportStep(job, logger, nil, false)
 	return job, logs.String(), err
 }
 
-func extractionMock(summary *services.TORCHJobSummary, files ...models.FHIRDataFile) *servicestest.MockExtractor {
-	return &servicestest.MockExtractor{
-		SubmitFunc: func(string, []string) (string, error) { return "http://torch/fhir/__status/job-1", nil },
-		PollFunc:   func(string, bool) ([]string, error) { return []string{"http://torch/out.ndjson"}, nil },
-		DownloadFunc: func([]string, string, bool, bool, string) ([]models.FHIRDataFile, error) {
-			return files, nil
-		},
-		SummaryFunc: func() *services.TORCHJobSummary { return summary },
-	}
-}
-
 func TestImportStep_TorchExtraction_PersistsAndLogsSummary(t *testing.T) {
-	fake := extractionMock(importSummary(), models.FHIRDataFile{FileName: "1.ndjson", LineCount: 830})
+	fake := testhelpers.ExtractionMock(importSummary(), models.FHIRDataFile{FileName: "1.ndjson", LineCount: 830})
 
 	job, logs, err := runTORCHExtractionImport(t, fake)
 
@@ -81,7 +71,7 @@ func TestImportStep_TorchExtraction_PersistsAndLogsSummary(t *testing.T) {
 }
 
 func TestImportStep_TorchExtraction_WarnsWhenSummaryHasPatientsButNoFiles(t *testing.T) {
-	fake := extractionMock(importSummary())
+	fake := testhelpers.ExtractionMock(importSummary())
 	fake.PollFunc = func(string, bool) ([]string, error) { return nil, nil }
 
 	_, logs, err := runTORCHExtractionImport(t, fake)
@@ -91,7 +81,7 @@ func TestImportStep_TorchExtraction_WarnsWhenSummaryHasPatientsButNoFiles(t *tes
 }
 
 func TestImportStep_TorchExtraction_NoWarningWhenSummaryAndFilesAreEmpty(t *testing.T) {
-	fake := extractionMock(&services.TORCHJobSummary{FinalPatients: new(0), Raw: []byte(`{"Num-Final-Patients":0}`)})
+	fake := testhelpers.ExtractionMock(&services.TORCHJobSummary{FinalPatients: new(0), Raw: []byte(`{"Num-Final-Patients":0}`)})
 	fake.PollFunc = func(string, bool) ([]string, error) { return nil, nil }
 
 	_, logs, err := runTORCHExtractionImport(t, fake)
@@ -101,7 +91,7 @@ func TestImportStep_TorchExtraction_NoWarningWhenSummaryAndFilesAreEmpty(t *test
 }
 
 func TestImportStep_TorchExtraction_WithoutSummaryLogsNotAvailable(t *testing.T) {
-	fake := extractionMock(nil, models.FHIRDataFile{FileName: "1.ndjson", LineCount: 3})
+	fake := testhelpers.ExtractionMock(nil, models.FHIRDataFile{FileName: "1.ndjson", LineCount: 3})
 
 	job, logs, err := runTORCHExtractionImport(t, fake)
 
@@ -112,17 +102,17 @@ func TestImportStep_TorchExtraction_WithoutSummaryLogsNotAvailable(t *testing.T)
 
 func TestImportStep_TorchExtraction_RetryWithoutSummaryRemovesOldSummary(t *testing.T) {
 	pipeline.SetExtractorFactoryForTesting(func(models.TORCHConfig, *services.HTTPClient, *lib.Logger) services.Extractor {
-		return extractionMock(nil, models.FHIRDataFile{FileName: "1.ndjson", LineCount: 830})
+		return testhelpers.ExtractionMock(nil, models.FHIRDataFile{FileName: "1.ndjson", LineCount: 830})
 	})
 	t.Cleanup(pipeline.ResetExtractorFactory)
-	job := newImportJob(t, models.StepTorchImport, models.InputTypeCRTDL, "")
+	job := testhelpers.NewImportJob(t, models.StepTorchImport, models.InputTypeCRTDL, "")
 	job.CRTDLPath = filepath.Join(t.TempDir(), "crtdl.json")
 	require.NoError(t, os.WriteFile(job.CRTDLPath, []byte(`{"resourceType":"Parameters"}`), 0o644))
 	summaryPath := filepath.Join(job.Config.JobsDir, job.JobID, "torch-job-summary.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(summaryPath), 0o755))
 	require.NoError(t, os.WriteFile(summaryPath, []byte(importSummaryRaw), 0o644))
 
-	_, err := runImportStep(job, quietLogger(), nil, false)
+	_, err := testhelpers.RunImportStep(job, testhelpers.QuietLogger(), nil, false)
 
 	require.NoError(t, err)
 	assert.NoFileExists(t, summaryPath)
@@ -134,7 +124,7 @@ func TestImportStep_TorchExtraction_WarnsWhenPatientBundleCountDiffers(t *testin
 		{FileName: "core.ndjson", LineCount: 40},
 	}
 
-	_, logs, err := runTORCHExtractionImport(t, extractionMock(importSummary(), files...))
+	_, logs, err := runTORCHExtractionImport(t, testhelpers.ExtractionMock(importSummary(), files...))
 
 	require.NoError(t, err)
 	assert.Contains(t, logs, "TORCH final patient count differs from downloaded patient bundles")
@@ -144,7 +134,7 @@ func TestImportStep_TorchExtraction_WarnsWhenPatientBundleCountDiffers(t *testin
 func TestImportStep_TorchExtraction_NoWarningWhenSummaryHasNoFinalCount(t *testing.T) {
 	summary := &services.TORCHJobSummary{CohortPatients: new(1250), Raw: []byte(`{"Num-Cohort-Patients":1250}`)}
 
-	_, logs, err := runTORCHExtractionImport(t, extractionMock(summary, models.FHIRDataFile{FileName: "1.ndjson", LineCount: 830}))
+	_, logs, err := runTORCHExtractionImport(t, testhelpers.ExtractionMock(summary, models.FHIRDataFile{FileName: "1.ndjson", LineCount: 830}))
 
 	require.NoError(t, err)
 	assert.NotContains(t, logs, "differs")
@@ -157,14 +147,14 @@ func TestImportStep_TorchExtraction_NoWarningWhenPatientBundleCountMatches(t *te
 		{FileName: "core.ndjson", LineCount: 40},
 	}
 
-	_, logs, err := runTORCHExtractionImport(t, extractionMock(importSummary(), files...))
+	_, logs, err := runTORCHExtractionImport(t, testhelpers.ExtractionMock(importSummary(), files...))
 
 	require.NoError(t, err)
 	assert.NotContains(t, logs, "differs")
 }
 
 func TestImportStep_TorchResultURL_PersistsLogsAndChecksSummary(t *testing.T) {
-	fake := extractionMock(importSummary(), models.FHIRDataFile{FileName: "1.ndjson", LineCount: 12})
+	fake := testhelpers.ExtractionMock(importSummary(), models.FHIRDataFile{FileName: "1.ndjson", LineCount: 12})
 
 	job, logs, err := runTORCHImport(t, fake, models.InputTypeTORCHURL, "http://torch/fhir/__status/job-1")
 
@@ -177,21 +167,21 @@ func TestImportStep_TorchResultURL_PersistsLogsAndChecksSummary(t *testing.T) {
 }
 
 func TestImportStep_TorchExtraction_SummaryWriteFailureWarnsAndKeepsStepSuccessful(t *testing.T) {
-	fake := extractionMock(importSummary(), models.FHIRDataFile{FileName: "1.ndjson", LineCount: 830})
+	fake := testhelpers.ExtractionMock(importSummary(), models.FHIRDataFile{FileName: "1.ndjson", LineCount: 830})
 	var logs bytes.Buffer
 	logger := lib.NewLoggerWithWriter(lib.LogLevelDebug, &logs)
 	pipeline.SetExtractorFactoryForTesting(func(models.TORCHConfig, *services.HTTPClient, *lib.Logger) services.Extractor {
 		return fake
 	})
 	t.Cleanup(pipeline.ResetExtractorFactory)
-	job := newImportJob(t, models.StepTorchImport, models.InputTypeCRTDL, "")
+	job := testhelpers.NewImportJob(t, models.StepTorchImport, models.InputTypeCRTDL, "")
 	job.CRTDLPath = filepath.Join(t.TempDir(), "crtdl.json")
 	require.NoError(t, os.WriteFile(job.CRTDLPath, []byte(`{"resourceType":"Parameters"}`), 0o644))
 	// A directory at the target path makes the atomic rename fail.
 	blocker := filepath.Join(job.Config.JobsDir, job.JobID, "torch-job-summary.json", "keep")
 	require.NoError(t, os.MkdirAll(blocker, 0o755))
 
-	_, err := runImportStep(job, logger, nil, false)
+	_, err := testhelpers.RunImportStep(job, logger, nil, false)
 
 	require.NoError(t, err)
 	assert.Contains(t, logs.String(), "failed to remove old TORCH summary")

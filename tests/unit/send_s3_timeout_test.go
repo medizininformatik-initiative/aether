@@ -11,11 +11,12 @@ import (
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/send"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 func TestSend_S3Upload_CancelledContextStopsSendBeforeUpload(t *testing.T) {
-	mock := installMockS3(t)
-	req := s3ResumeRequest(t, "a.csv", "b.csv")
+	mock := testhelpers.InstallMockS3(t)
+	req := testhelpers.S3ResumeRequest(t, "a.csv", "b.csv")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -27,9 +28,9 @@ func TestSend_S3Upload_CancelledContextStopsSendBeforeUpload(t *testing.T) {
 }
 
 func TestSend_S3Upload_TimeoutLimitsEachUploadNotTheWholeSend(t *testing.T) {
-	mock := installMockS3(t)
+	mock := testhelpers.InstallMockS3(t)
 	mock.UploadDelay = 100 * time.Millisecond
-	req := s3ResumeRequest(t, "a.csv", "b.csv", "c.csv", "d.csv")
+	req := testhelpers.S3ResumeRequest(t, "a.csv", "b.csv", "c.csv", "d.csv")
 	req.Config.S3.Timeout = 300 * time.Millisecond
 
 	start := time.Now()
@@ -41,9 +42,9 @@ func TestSend_S3Upload_TimeoutLimitsEachUploadNotTheWholeSend(t *testing.T) {
 }
 
 func TestSend_S3Upload_UploadLongerThanTimeoutFails(t *testing.T) {
-	mock := installMockS3(t)
+	mock := testhelpers.InstallMockS3(t)
 	mock.UploadDelay = 5 * time.Second
-	req := s3ResumeRequest(t, "a.csv")
+	req := testhelpers.S3ResumeRequest(t, "a.csv")
 	req.Config.S3.Timeout = 50 * time.Millisecond
 
 	_, err := send.Send(context.Background(), req, lib.NewLogger(lib.LogLevelError))

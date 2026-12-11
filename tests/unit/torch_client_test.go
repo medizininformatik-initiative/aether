@@ -22,6 +22,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // Unit test for TORCH client SubmitExtraction()
@@ -408,24 +409,6 @@ func TestTORCHClient_PollExtractionStatus_DiagnosticsNotRepeated(t *testing.T) {
 	assert.Equal(t, 4, pollCount)
 }
 
-// captureStdoutForTest redirects os.Stdout to a pipe and returns a closure that
-// stops capture and returns the buffered output. Spinner output is written via
-// fmt.Printf to os.Stdout, so this is the only practical way to assert on it
-// without changing the Spinner's package-private write path.
-func captureStdoutForTest(t *testing.T) func() string {
-	t.Helper()
-	old := os.Stdout
-	r, w, err := os.Pipe()
-	require.NoError(t, err)
-	os.Stdout = w
-	return func() string {
-		_ = w.Close()
-		os.Stdout = old
-		buf, _ := io.ReadAll(r)
-		return string(buf)
-	}
-}
-
 // When TORCH reports an in-progress diagnostic (e.g., "cohort Size: 0") via
 // OperationOutcome on early polls, then transitions to HTTP 200 without any
 // further diagnostic, the success completion line must not echo that stale
@@ -480,7 +463,7 @@ func TestTORCHClient_PollExtractionStatus_CompletionLineDoesNotShowStaleDiagnost
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
 
-	read := captureStdoutForTest(t)
+	read := testhelpers.CaptureStdoutForTest(t)
 	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", true)
 	output := read()
 
@@ -529,7 +512,7 @@ func TestTORCHClient_PollExtractionStatus_FailureShowsFailureMarker(t *testing.T
 	}
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
 
-	read := captureStdoutForTest(t)
+	read := testhelpers.CaptureStdoutForTest(t)
 	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", true)
 	output := read()
 
@@ -1968,7 +1951,7 @@ func TestTORCHClient_PollExtractionStatus_PluralFilesLabel(t *testing.T) {
 	}
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
 
-	read := captureStdoutForTest(t)
+	read := testhelpers.CaptureStdoutForTest(t)
 	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", true)
 	output := read()
 
@@ -2358,7 +2341,7 @@ func TestTORCHClient_DownloadExtractionFiles_RetriesTransientThenSucceeds(t *tes
 	logger := lib.NewLogger(lib.LogLevelError)
 	httpClient := services.NewHTTPClient(
 		5*time.Second,
-		FastRetryConfig(),
+		testhelpers.FastRetryConfig(),
 		models.TLSConfig{},
 		logger,
 	)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // TestExecuteValidationStep_OutputDirCreationError covers the mkdir failure
@@ -22,8 +23,8 @@ func TestExecuteValidationStep_OutputDirCreationError(t *testing.T) {
 	// Block output-dir creation with a file where the directory should be.
 	require.NoError(t, os.WriteFile(filepath.Join(jobDir, "validation"), []byte("x"), 0644))
 
-	job := createValidationTestJob("http://localhost:9999")
-	err := runPipelineStep(models.StepValidation, job, jobDir, lib.NewLogger(lib.LogLevelError))
+	job := testhelpers.CreateValidationTestJob("http://localhost:9999")
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, jobDir, lib.NewLogger(lib.LogLevelError))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to create output directory")
@@ -36,8 +37,8 @@ func TestExecuteValidationStep_ListInputFilesError(t *testing.T) {
 	jobDir := filepath.Join(baseDir, "test[invalid")
 	require.NoError(t, os.MkdirAll(jobDir, 0755))
 
-	job := createValidationTestJob("http://localhost:9999")
-	err := runPipelineStep(models.StepValidation, job, jobDir, lib.NewLogger(lib.LogLevelError))
+	job := testhelpers.CreateValidationTestJob("http://localhost:9999")
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, jobDir, lib.NewLogger(lib.LogLevelError))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to list input files")
@@ -52,12 +53,12 @@ func TestExecuteFlatteningStep_ListInputFilesError(t *testing.T) {
 	require.NoError(t, os.MkdirAll(jobDir, 0755))
 
 	lookupPath := filepath.Join(baseDir, "lookup.json")
-	writeTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
+	testhelpers.WriteTestLookupTable(t, lookupPath, "https://example.com/Patient", "Patient")
 	crtdlPath := filepath.Join(baseDir, "crtdl.json")
-	writeTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
+	testhelpers.WriteTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
 
-	job := createFlatteningTestJob(healthyFlattenerURL(t), lookupPath, crtdlPath)
-	err := runPipelineStep(models.StepFlattening, job, jobDir, createFlatteningTestLogger())
+	job := testhelpers.CreateFlatteningTestJob(testhelpers.HealthyFlattenerURL(t), lookupPath, crtdlPath)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, testhelpers.CreateFlatteningTestLogger())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to list input files")

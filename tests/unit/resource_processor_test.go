@@ -15,11 +15,12 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 func createTestResourceProcessor(server *httptest.Server) *pipeline.ResourceProcessor {
 	logger := lib.NewLogger(lib.LogLevelDebug)
-	httpClient := FastHTTPClient(logger)
+	httpClient := testhelpers.FastHTTPClient(logger)
 	dimpClient := services.NewDIMPClient(models.DIMPConfig{URL: server.URL}, nil, httpClient, logger)
 	return pipeline.NewResourceProcessor(dimpClient, logger, 10*1024*1024, "test.ndjson")
 }
@@ -27,21 +28,8 @@ func createTestResourceProcessor(server *httptest.Server) *pipeline.ResourceProc
 func createLoggingResourceProcessor(server *httptest.Server, thresholdBytes int) (*pipeline.ResourceProcessor, *bytes.Buffer) {
 	logs := &bytes.Buffer{}
 	logger := lib.NewLoggerWithWriter(lib.LogLevelDebug, logs)
-	dimpClient := services.NewDIMPClient(models.DIMPConfig{URL: server.URL}, nil, FastHTTPClient(logger), logger)
+	dimpClient := services.NewDIMPClient(models.DIMPConfig{URL: server.URL}, nil, testhelpers.FastHTTPClient(logger), logger)
 	return pipeline.NewResourceProcessor(dimpClient, logger, thresholdBytes, "test.ndjson"), logs
-}
-
-// logLine returns the one log line that contains message.
-func logLine(t *testing.T, logs *bytes.Buffer, message string) string {
-	t.Helper()
-	var found []string
-	for _, line := range strings.Split(logs.String(), "\n") {
-		if strings.Contains(line, message) {
-			found = append(found, line)
-		}
-	}
-	require.Len(t, found, 1, "log lines with %q", message)
-	return found[0]
 }
 
 func newDIMPErrorServer() *httptest.Server {
@@ -52,7 +40,7 @@ func newDIMPErrorServer() *httptest.Server {
 }
 
 func TestNewResourceProcessor(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	processor := createTestResourceProcessor(server)
@@ -61,7 +49,7 @@ func TestNewResourceProcessor(t *testing.T) {
 }
 
 func TestResourceProcessor_IncrementResourceCount(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	processor := createTestResourceProcessor(server)
@@ -74,7 +62,7 @@ func TestResourceProcessor_IncrementResourceCount(t *testing.T) {
 }
 
 func TestResourceProcessor_ProcessSmallBundle(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	processor := createTestResourceProcessor(server)
@@ -101,7 +89,7 @@ func TestResourceProcessor_ProcessSmallBundle(t *testing.T) {
 }
 
 func TestResourceProcessor_ProcessNonBundle_Valid(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	processor := createTestResourceProcessor(server)
@@ -141,7 +129,7 @@ func TestResourceProcessor_ProcessNonBundle_DIMPError(t *testing.T) {
 }
 
 func TestResourceProcessor_ProcessNonBundle_OversizedResource(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	// Create processor with very small threshold (100 bytes)
@@ -183,11 +171,11 @@ func TestResourceProcessor_ProcessNonBundle_DIMPErrorNamesCurrentLine(t *testing
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "at line 3:")
-	assert.Contains(t, logLine(t, logs, "Failed to pseudonymize FHIR resource"), "line_number 3 ")
+	assert.Contains(t, testhelpers.LogLine(t, logs, "Failed to pseudonymize FHIR resource"), "line_number 3 ")
 }
 
 func TestResourceProcessor_ProcessNonBundle_OversizedResourceNamesCurrentLine(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	processor, logs := createLoggingResourceProcessor(server, 100)
@@ -199,11 +187,11 @@ func TestResourceProcessor_ProcessNonBundle_OversizedResourceNamesCurrentLine(t 
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "at line 3:")
-	assert.Contains(t, logLine(t, logs, "Oversized resource detected"), "line_number 3 ")
+	assert.Contains(t, testhelpers.LogLine(t, logs, "Oversized resource detected"), "line_number 3 ")
 }
 
 func TestResourceProcessor_ProcessBundle_SmallBundle(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	processor := createTestResourceProcessor(server)
@@ -258,11 +246,11 @@ func TestResourceProcessor_ProcessBundle_DIMPErrorNamesCurrentLine(t *testing.T)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "at line 3:")
-	assert.Contains(t, logLine(t, logs, "Failed to pseudonymize Bundle"), "line_number 3 ")
+	assert.Contains(t, testhelpers.LogLine(t, logs, "Failed to pseudonymize Bundle"), "line_number 3 ")
 }
 
 func TestResourceProcessor_GetResourceCount(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	processor := createTestResourceProcessor(server)
@@ -279,7 +267,7 @@ func TestResourceProcessor_GetResourceCount(t *testing.T) {
 }
 
 func TestResourceProcessor_ProcessBundle_CalculateSizeError(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	processor := createTestResourceProcessor(server)
@@ -300,7 +288,7 @@ func TestResourceProcessor_ProcessBundle_CalculateSizeError(t *testing.T) {
 }
 
 func TestResourceProcessor_IncrementAndRetrieveCount(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	processor := createTestResourceProcessor(server)
@@ -314,7 +302,7 @@ func TestResourceProcessor_IncrementAndRetrieveCount(t *testing.T) {
 }
 
 func TestResourceProcessor_ProcessBundleChunks_Success(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	processor := createTestResourceProcessor(server)
@@ -412,25 +400,25 @@ func TestResourceProcessor_ProcessBundleChunks_DIMPErrorNamesChunkAndLine(t *tes
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "chunk 2/3 at line 3:")
-	assert.Contains(t, logLine(t, logs, "Processing Bundle chunk"), "chunk 2/3 ")
-	failure := logLine(t, logs, "Failed to pseudonymize Bundle chunk")
+	assert.Contains(t, testhelpers.LogLine(t, logs, "Processing Bundle chunk"), "chunk 2/3 ")
+	failure := testhelpers.LogLine(t, logs, "Failed to pseudonymize Bundle chunk")
 	assert.Contains(t, failure, "line_number 3 ")
 	assert.Contains(t, failure, "chunk 2/3 ")
 }
 
 func TestResourceProcessor_ProcessBundle_SplitLogsSizesInMiB(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	processor, logs := createLoggingResourceProcessor(server, 2*1024*1024)
-	bundle := CreateTestBundle(3, 1024)
+	bundle := testhelpers.CreateTestBundle(3, 1024)
 	bundleSize, err := models.CalculateJSONSize(bundle)
 	require.NoError(t, err)
 
 	_, err = processor.ProcessBundle(bundle, "bundle-1")
 
 	require.NoError(t, err)
-	split := logLine(t, logs, "Bundle size exceeds threshold, splitting")
+	split := testhelpers.LogLine(t, logs, "Bundle size exceeds threshold, splitting")
 	assert.Contains(t, split, fmt.Sprintf("size_mb %v ", float64(bundleSize)/(1024*1024)))
 	assert.Contains(t, split, "threshold_mb 2]")
 }
@@ -438,7 +426,7 @@ func TestResourceProcessor_ProcessBundle_SplitLogsSizesInMiB(t *testing.T) {
 // Additional tests for error paths and edge cases
 
 func TestResourceProcessor_ProcessNonBundle_WithCorrectTracking(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	processor := createTestResourceProcessor(server)
@@ -460,7 +448,7 @@ func TestResourceProcessor_ProcessNonBundle_WithCorrectTracking(t *testing.T) {
 }
 
 func TestResourceProcessor_ProcessBundle_MultipleChunks(t *testing.T) {
-	server := createMockDIMPServer()
+	server := testhelpers.CreateMockDIMPServer()
 	defer server.Close()
 
 	processor := createTestResourceProcessor(server)

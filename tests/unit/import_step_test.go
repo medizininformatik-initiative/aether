@@ -10,6 +10,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // TestExecuteImportStep_LocalImportMissingDir tests error handling when local_import directory doesn't exist
@@ -46,7 +47,7 @@ func TestExecuteImportStep_LocalImportMissingDir(t *testing.T) {
 	}
 
 	// Execute import step - should fail because directory doesn't exist
-	updatedJob, err := runImportStep(job, logger, httpClient, false)
+	updatedJob, err := testhelpers.RunImportStep(job, logger, httpClient, false)
 
 	// Verify error
 	require.Error(t, err, "Should fail when directory doesn't exist")
@@ -87,7 +88,7 @@ func TestExecuteImportStep_HttpImportValidationFailure(t *testing.T) {
 	}
 
 	// Execute import step - should fail with unsupported protocol
-	updatedJob, err := runImportStep(job, logger, httpClient, false)
+	updatedJob, err := testhelpers.RunImportStep(job, logger, httpClient, false)
 
 	require.Error(t, err, "Should fail when HTTP import has invalid URL")
 	assert.NotNil(t, updatedJob, "Should return updated job even on error")
@@ -125,7 +126,7 @@ func TestExecuteImportStep_HttpImportEmptyURL(t *testing.T) {
 	}
 
 	// Execute import step - should fail validation
-	updatedJob, err := runImportStep(job, logger, httpClient, false)
+	updatedJob, err := testhelpers.RunImportStep(job, logger, httpClient, false)
 
 	require.Error(t, err, "Should fail when HTTP import URL is empty")
 	assert.NotNil(t, updatedJob, "Should return updated job even on error")
@@ -169,7 +170,7 @@ func TestExecuteImportStep_TorchImportCRTDLValidationFailure(t *testing.T) {
 	}
 
 	// Execute import step - should fail validation
-	updatedJob, err := runImportStep(job, logger, httpClient, false)
+	updatedJob, err := testhelpers.RunImportStep(job, logger, httpClient, false)
 
 	require.Error(t, err, "Should fail when CRTDL validation fails")
 	assert.NotNil(t, updatedJob, "Should return updated job even on error")
@@ -207,7 +208,7 @@ func TestExecuteImportStep_TorchImportTORCHURLValidationFailure(t *testing.T) {
 	}
 
 	// Execute import step - should fail validation
-	updatedJob, err := runImportStep(job, logger, httpClient, false)
+	updatedJob, err := testhelpers.RunImportStep(job, logger, httpClient, false)
 
 	require.Error(t, err, "Should fail when TORCH URL validation fails")
 	assert.NotNil(t, updatedJob, "Should return updated job even on error")
@@ -249,7 +250,7 @@ func TestExecuteImportStep_TorchImportEmptyCRTDL(t *testing.T) {
 	}
 
 	// Execute import step - should fail because no CRTDL is attached
-	updatedJob, err := runImportStep(job, logger, httpClient, false)
+	updatedJob, err := testhelpers.RunImportStep(job, logger, httpClient, false)
 
 	require.Error(t, err, "Should fail when torch import has no CRTDL")
 	assert.NotNil(t, updatedJob, "Should return updated job even on error")

@@ -3,8 +3,6 @@ package unit
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,32 +10,15 @@ import (
 
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
-
-// idleJobWithStatus persists a job in the torch step with the given status and
-// a TORCH server that counts the cancel requests.
-func idleJobWithStatus(t *testing.T, status models.JobStatus, cancelStatus int) (*models.PipelineJob, *atomic.Int32) {
-	t.Helper()
-	cancels := new(atomic.Int32)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == "/fhir/Task/"+cancelTestTORCHJobID+"/$cancel" {
-			cancels.Add(1)
-		}
-		w.WriteHeader(cancelStatus)
-	}))
-	t.Cleanup(server.Close)
-	job := persistTORCHExtractionJob(t, server.URL)
-	job.Status = status
-	require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
-	return job, cancels
-}
 
 func TestStopIdleJob_StopsAndCancelsTORCHJob(t *testing.T) {
 	for _, status := range []models.JobStatus{models.JobStatusInProgress, models.JobStatusStopped} {
 		t.Run(string(status), func(t *testing.T) {
-			job, cancels := idleJobWithStatus(t, status, http.StatusOK)
+			job, cancels := testhelpers.IdleJobWithStatus(t, status, http.StatusOK)
 
-			err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())
+			err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())
 
 			require.NoError(t, err)
 			assert.EqualValues(t, 1, cancels.Load())
@@ -49,12 +30,12 @@ func TestStopIdleJob_StopsAndCancelsTORCHJob(t *testing.T) {
 }
 
 func TestStopIdleJob_WaitingJobIsStopped(t *testing.T) {
-	job, cancels := idleJobWithStatus(t, models.JobStatusWaiting, http.StatusOK)
+	job, cancels := testhelpers.IdleJobWithStatus(t, models.JobStatusWaiting, http.StatusOK)
 	job.Steps[0] = models.CompleteStep(job.Steps[0], 1, 1)
 	job.CurrentStep = string(models.StepDIMP)
 	require.NoError(t, pipeline.UpdateJob(job.Config.JobsDir, job))
 
-	err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())
+	err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())
 
 	require.NoError(t, err)
 	assert.Zero(t, cancels.Load())
@@ -66,9 +47,9 @@ func TestStopIdleJob_WaitingJobIsStopped(t *testing.T) {
 func TestStopIdleJob_EndedJobIsAnError(t *testing.T) {
 	for _, status := range []models.JobStatus{models.JobStatusCompleted, models.JobStatusFailed} {
 		t.Run(string(status), func(t *testing.T) {
-			job, cancels := idleJobWithStatus(t, status, http.StatusOK)
+			job, cancels := testhelpers.IdleJobWithStatus(t, status, http.StatusOK)
 
-			err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())
+			err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "is already "+string(status))
@@ -81,9 +62,9 @@ func TestStopIdleJob_EndedJobIsAnError(t *testing.T) {
 }
 
 func TestStopIdleJob_FailedCancelIsReturnedAndStopStays(t *testing.T) {
-	job, cancels := idleJobWithStatus(t, models.JobStatusInProgress, http.StatusServiceUnavailable)
+	job, cancels := testhelpers.IdleJobWithStatus(t, models.JobStatusInProgress, http.StatusServiceUnavailable)
 
-	err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())
+	err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())
 
 	require.Error(t, err)
 	assert.EqualValues(t, 1, cancels.Load())
@@ -109,16 +90,16 @@ func TestStopIdleJob_ClearsHandleOnlyWhenNoTORCHJobRemains(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			job, _ := idleJobWithStatus(t, models.JobStatusInProgress, tt.cancelStatus)
+			job, _ := testhelpers.IdleJobWithStatus(t, models.JobStatusInProgress, tt.cancelStatus)
 
-			err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, seamLogger())
+			err := pipeline.StopIdleJob(context.Background(), job.Config.JobsDir, job.JobID, testhelpers.SeamLogger())
 
 			assert.Equal(t, tt.wantErr, err != nil)
 			reloaded, err := pipeline.LoadJob(job.Config.JobsDir, job.JobID)
 			require.NoError(t, err)
 			assert.Equal(t, models.JobStatusStopped, reloaded.Status)
 			if tt.keepsHandle {
-				assert.Equal(t, cancelTestTORCHJobID, reloaded.TORCHJobID)
+				assert.Equal(t, testhelpers.CancelTestTORCHJobID, reloaded.TORCHJobID)
 				assert.NotEmpty(t, reloaded.TORCHExtractionURL)
 			} else {
 				assert.Empty(t, reloaded.TORCHJobID)

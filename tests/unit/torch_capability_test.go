@@ -14,6 +14,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 const torchCapabilityStatement = `{"resourceType":"CapabilityStatement","software":{"name":"Torch","version":"1.0.0"}}`
@@ -41,19 +42,12 @@ func capabilityServer(t *testing.T, status int, body string) *capabilityStub {
 	return stub
 }
 
-func capabilityClient(config models.TORCHConfig, logger *lib.Logger) *services.TORCHClient {
-	httpClient := services.NewHTTPClient(30*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, logger)
-	return services.NewTORCHClient(config, httpClient, logger)
-}
-
-func quietLogger() *lib.Logger { return lib.NewLogger(lib.LogLevelError) }
-
 func TestTORCHClient_CheckCapabilityStatement_AcceptsTorch(t *testing.T) {
 	server := capabilityServer(t, http.StatusOK, torchCapabilityStatement)
-	client := capabilityClient(models.TORCHConfig{
+	client := testhelpers.CapabilityClient(models.TORCHConfig{
 		BaseURL: server.URL,
 		Auth:    models.AuthConfig{Username: "user", Password: "pass"},
-	}, quietLogger())
+	}, testhelpers.QuietLogger())
 
 	require.NoError(t, client.CheckCapabilityStatement())
 	require.NotNil(t, server.request)
@@ -64,7 +58,7 @@ func TestTORCHClient_CheckCapabilityStatement_AcceptsTorch(t *testing.T) {
 func TestTORCHClient_CheckCapabilityStatement_Unreachable(t *testing.T) {
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
-	client := capabilityClient(models.TORCHConfig{BaseURL: closed.URL}, quietLogger())
+	client := testhelpers.CapabilityClient(models.TORCHConfig{BaseURL: closed.URL}, testhelpers.QuietLogger())
 
 	err := client.CheckCapabilityStatement()
 
@@ -73,7 +67,7 @@ func TestTORCHClient_CheckCapabilityStatement_Unreachable(t *testing.T) {
 }
 
 func TestTORCHClient_CheckCapabilityStatement_InvalidBaseURL(t *testing.T) {
-	client := capabilityClient(models.TORCHConfig{BaseURL: "://no-scheme"}, quietLogger())
+	client := testhelpers.CapabilityClient(models.TORCHConfig{BaseURL: "://no-scheme"}, testhelpers.QuietLogger())
 
 	err := client.CheckCapabilityStatement()
 
@@ -104,7 +98,7 @@ func TestTORCHClient_CheckCapabilityStatement_DoesNotRetryTokenRequest(t *testin
 	defer tokenServer.Close()
 	server := capabilityServer(t, http.StatusOK, torchCapabilityStatement)
 
-	logger := quietLogger()
+	logger := testhelpers.QuietLogger()
 	httpClient := services.NewHTTPClient(30*time.Second,
 		models.RetryConfig{MaxAttempts: 3, InitialBackoffMs: 1, MaxBackoffMs: 1}, models.TLSConfig{}, logger)
 	client := services.NewTORCHClient(models.TORCHConfig{
@@ -128,7 +122,7 @@ func TestTORCHClient_CheckCapabilityStatement_RejectsNonSuccessStatus(t *testing
 	for _, status := range statuses {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			server := capabilityServer(t, status, torchCapabilityStatement)
-			client := capabilityClient(models.TORCHConfig{BaseURL: server.URL}, quietLogger())
+			client := testhelpers.CapabilityClient(models.TORCHConfig{BaseURL: server.URL}, testhelpers.QuietLogger())
 
 			err := client.CheckCapabilityStatement()
 
@@ -141,7 +135,7 @@ func TestTORCHClient_CheckCapabilityStatement_RejectsNonSuccessStatus(t *testing
 
 func TestTORCHClient_CheckCapabilityStatement_RejectsWrongPath(t *testing.T) {
 	server := capabilityServer(t, http.StatusOK, torchCapabilityStatement)
-	client := capabilityClient(models.TORCHConfig{BaseURL: server.URL + "/wrong"}, quietLogger())
+	client := testhelpers.CapabilityClient(models.TORCHConfig{BaseURL: server.URL + "/wrong"}, testhelpers.QuietLogger())
 
 	err := client.CheckCapabilityStatement()
 
@@ -154,7 +148,7 @@ func TestTORCHClient_CheckCapabilityStatement_ReportsAuthError(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			server := capabilityServer(t, status, "")
-			client := capabilityClient(models.TORCHConfig{BaseURL: server.URL}, quietLogger())
+			client := testhelpers.CapabilityClient(models.TORCHConfig{BaseURL: server.URL}, testhelpers.QuietLogger())
 
 			err := client.CheckCapabilityStatement()
 
@@ -176,7 +170,7 @@ func TestTORCHClient_CheckCapabilityStatement_RejectsOtherBody(t *testing.T) {
 	for name, body := range bodies {
 		t.Run(name, func(t *testing.T) {
 			server := capabilityServer(t, http.StatusOK, body)
-			client := capabilityClient(models.TORCHConfig{BaseURL: server.URL}, quietLogger())
+			client := testhelpers.CapabilityClient(models.TORCHConfig{BaseURL: server.URL}, testhelpers.QuietLogger())
 
 			err := client.CheckCapabilityStatement()
 
@@ -192,7 +186,7 @@ func TestTORCHClient_CheckCapabilityStatement_WarnsOnOtherSoftware(t *testing.T)
 	server := capabilityServer(t, http.StatusOK,
 		`{"resourceType":"CapabilityStatement","software":{"name":"Blaze"}}`)
 	var logs bytes.Buffer
-	client := capabilityClient(models.TORCHConfig{BaseURL: server.URL}, lib.NewLoggerWithWriter(lib.LogLevelInfo, &logs))
+	client := testhelpers.CapabilityClient(models.TORCHConfig{BaseURL: server.URL}, lib.NewLoggerWithWriter(lib.LogLevelInfo, &logs))
 
 	require.NoError(t, client.CheckCapabilityStatement())
 	assert.Contains(t, logs.String(), "WARN")
@@ -214,7 +208,7 @@ func TestTORCHClient_CheckCapabilityStatement_TimesOutAfterFiveSeconds(t *testin
 	t.Cleanup(server.Close)
 	t.Cleanup(func() { close(release) })
 
-	client := capabilityClient(models.TORCHConfig{BaseURL: server.URL, RequestTimeout: time.Hour}, quietLogger())
+	client := testhelpers.CapabilityClient(models.TORCHConfig{BaseURL: server.URL, RequestTimeout: time.Hour}, testhelpers.QuietLogger())
 
 	start := time.Now()
 	done := make(chan error, 1)
@@ -233,7 +227,7 @@ func TestTORCHClient_CheckCapabilityStatement_TimesOutAfterFiveSeconds(t *testin
 func TestTORCHClient_CheckCapabilityStatement_NoWarningForTorch(t *testing.T) {
 	server := capabilityServer(t, http.StatusOK, torchCapabilityStatement)
 	var logs bytes.Buffer
-	client := capabilityClient(models.TORCHConfig{BaseURL: server.URL}, lib.NewLoggerWithWriter(lib.LogLevelInfo, &logs))
+	client := testhelpers.CapabilityClient(models.TORCHConfig{BaseURL: server.URL}, lib.NewLoggerWithWriter(lib.LogLevelInfo, &logs))
 
 	require.NoError(t, client.CheckCapabilityStatement())
 	assert.NotContains(t, logs.String(), "WARN")

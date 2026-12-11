@@ -20,6 +20,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/preflight"
 	"github.com/medizininformatik-initiative/aether/internal/services"
 	"github.com/medizininformatik-initiative/aether/internal/services/servicestest"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 const preflightViewDefinition = `{"select": [{"column": [{"name": "family", "path": "name.family", "type": "string"}]}]}`
@@ -82,7 +83,7 @@ func TestPreflightRun_FailsWhenCRTDLFileIsMissing(t *testing.T) {
 func TestPreflightRun_PassesForValidCRTDLFile(t *testing.T) {
 	config := preflightFlatteningConfig("", models.StepLocalImport)
 
-	_, err := preflight.Run(preflight.ForStart(config, validCRTDLFixture))
+	_, err := preflight.Run(preflight.ForStart(config, testhelpers.ValidCRTDLFixture))
 
 	assert.NoError(t, err)
 }
@@ -144,7 +145,7 @@ func writePreflightLookupContent(t *testing.T, content string) string {
 func TestPreflightRun_FailsWhenCRTDLDoesNotMatchLookup(t *testing.T) {
 	config := preflightFlatteningConfig(writePreflightLookupContent(t, mismatchingPreflightLookup), models.StepLocalImport, models.StepFlattening)
 
-	_, err := preflight.Run(preflight.ForStart(config, validCRTDLFixture))
+	_, err := preflight.Run(preflight.ForStart(config, testhelpers.ValidCRTDLFixture))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CRTDL does not match the lookup file")
@@ -169,7 +170,7 @@ func TestPreflightRun_ParsesPreparedCRTDLWithoutEnrichingAgain(t *testing.T) {
 	config.Services.CRTDLPreprocessing = duplicatingEnrichment()
 	config.Services.Flattening.ServiceURL = preflightFlattenerURL(t)
 
-	unprepared := preflight.ForStart(config, validCRTDLFixture)
+	unprepared := preflight.ForStart(config, testhelpers.ValidCRTDLFixture)
 	_, err := preflight.Run(unprepared)
 	require.Error(t, err, "the enrichment must fail on an unprepared CRTDL")
 
@@ -182,7 +183,7 @@ func TestPreflightRun_ParsesPreparedCRTDLWithoutEnrichingAgain(t *testing.T) {
 
 func TestPreflightRun_ChecksPreparedCRTDLAgainstLookupWhenFlatteningRemains(t *testing.T) {
 	config := preflightFlatteningConfig(writePreflightLookupContent(t, mismatchingPreflightLookup), models.StepFlattening)
-	in := preflight.ForStart(config, validCRTDLFixture)
+	in := preflight.ForStart(config, testhelpers.ValidCRTDLFixture)
 	in.CRTDLPrepared = true
 
 	_, err := preflight.Run(in)
@@ -314,7 +315,7 @@ func TestPreflightRun_PassesWhenFlattenerAnswers(t *testing.T) {
 	config := preflightFlatteningConfig(writePreflightLookupContent(t, preflightFixtureLookup), models.StepFlattening)
 	config.Services.Flattening.ServiceURL = server.URL
 
-	_, err := preflight.Run(preflight.ForStart(config, validCRTDLFixture))
+	_, err := preflight.Run(preflight.ForStart(config, testhelpers.ValidCRTDLFixture))
 
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), requests.Load())
@@ -428,7 +429,7 @@ func TestPreflightForJob_MarksPreparedCRTDL(t *testing.T) {
 		{filepath.Join(jobDir, "crtdl.json"), true},
 		{filepath.Join(jobDir, "enriched-crtdl.json"), true},
 		{filepath.Join(jobDir, "other.json"), false},
-		{validCRTDLFixture, false},
+		{testhelpers.ValidCRTDLFixture, false},
 		{"", false},
 	}
 	for _, tc := range cases {
@@ -517,7 +518,7 @@ func TestPreflightRun_NamesConfigOfJobInFlattenerAdvice(t *testing.T) {
 
 func TestPreflightRun_NamesConfigOfJobInPreprocessingAdvice(t *testing.T) {
 	job := preflightJob(t)
-	job.CRTDLPath = validCRTDLFixture
+	job.CRTDLPath = testhelpers.ValidCRTDLFixture
 	job.Config.Services.CRTDLPreprocessing = models.CRTDLPreprocessingConfig{
 		Enabled:         true,
 		EnrichmentsPath: filepath.Join(t.TempDir(), "missing-enrichments.json"),
@@ -551,7 +552,7 @@ func TestPreflightRun_FailsWhenServiceIsNotAFlattener(t *testing.T) {
 	config := preflightStartConfig(t)
 	config.Services.Flattening.ServiceURL = server.URL
 
-	_, err := preflight.Run(preflight.ForStart(config, validCRTDLFixture))
+	_, err := preflight.Run(preflight.ForStart(config, testhelpers.ValidCRTDLFixture))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "flattener check failed")
@@ -562,7 +563,7 @@ func TestPreflightRun_FailsWhenFlattenerRefusesConnection(t *testing.T) {
 	config := preflightStartConfig(t)
 	config.Services.Flattening.ServiceURL = closedServerURL(t)
 
-	_, err := preflight.Run(preflight.ForStart(config, validCRTDLFixture))
+	_, err := preflight.Run(preflight.ForStart(config, testhelpers.ValidCRTDLFixture))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "flattener check failed")
@@ -576,7 +577,7 @@ func TestPreflightRun_DoesNotProbeFlattenerWhenCRTDLDoesNotMatchLookup(t *testin
 	config.Services.Flattening.ServiceURL = server.URL
 	config.Services.Flattening.LookupPath = writePreflightLookupContent(t, mismatchingPreflightLookup)
 
-	_, err := preflight.Run(preflight.ForStart(config, validCRTDLFixture))
+	_, err := preflight.Run(preflight.ForStart(config, testhelpers.ValidCRTDLFixture))
 
 	require.Error(t, err)
 	assert.Equal(t, int32(0), requests.Load())
@@ -585,7 +586,7 @@ func TestPreflightRun_DoesNotProbeFlattenerWhenCRTDLDoesNotMatchLookup(t *testin
 func TestPreflightRun_DoesNotCheckCRTDLAgainstLookupWithoutFlattening(t *testing.T) {
 	config := preflightFlatteningConfig(writePreflightLookupContent(t, mismatchingPreflightLookup), models.StepLocalImport)
 
-	_, err := preflight.Run(preflight.ForStart(config, validCRTDLFixture))
+	_, err := preflight.Run(preflight.ForStart(config, testhelpers.ValidCRTDLFixture))
 
 	assert.NoError(t, err)
 }
@@ -594,7 +595,7 @@ func TestPreflightRun_FailsWhenLookupFileIsMissing(t *testing.T) {
 	config := preflightStartConfig(t)
 	config.Services.Flattening.LookupPath = filepath.Join(t.TempDir(), "missing.json")
 
-	_, err := preflight.Run(preflight.ForStart(config, validCRTDLFixture))
+	_, err := preflight.Run(preflight.ForStart(config, testhelpers.ValidCRTDLFixture))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "lookup file check failed")
@@ -614,7 +615,7 @@ func TestPreflightRun_ChecksCRTDLAgainstObjectFormLookup(t *testing.T) {
 	config := preflightStartConfig(t)
 	config.Services.Flattening.LookupPath = writePreflightLookupContent(t, `{"version": "v2.0.0", "profiles": `+preflightFixtureLookup+`}`)
 
-	res, err := preflight.Run(preflight.ForStart(config, validCRTDLFixture))
+	res, err := preflight.Run(preflight.ForStart(config, testhelpers.ValidCRTDLFixture))
 
 	require.NoError(t, err)
 	assert.Equal(t, "v2.0.0", res.Lookup.Version)
@@ -631,7 +632,7 @@ func TestPreflightRun_ChecksEnrichedCRTDLAgainstLookup(t *testing.T) {
 		}},
 	}
 
-	_, err := preflight.Run(preflight.ForStart(config, validCRTDLFixture))
+	_, err := preflight.Run(preflight.ForStart(config, testhelpers.ValidCRTDLFixture))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CRTDL does not match the lookup file")
@@ -650,7 +651,7 @@ func TestPreflightRun_ChecksGroupThatEnrichmentCreates(t *testing.T) {
 		}},
 	}
 
-	_, err := preflight.Run(preflight.ForStart(config, validCRTDLFixture))
+	_, err := preflight.Run(preflight.ForStart(config, testhelpers.ValidCRTDLFixture))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CRTDL does not match the lookup file")
@@ -664,7 +665,7 @@ func TestPreflightRun_ReportsEnrichmentErrorAsPreprocessingProblem(t *testing.T)
 		EnrichmentsPath: filepath.Join(t.TempDir(), "missing-enrichments.json"),
 	}
 
-	_, err := preflight.Run(preflight.ForStart(config, validCRTDLFixture))
+	_, err := preflight.Run(preflight.ForStart(config, testhelpers.ValidCRTDLFixture))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Correct services.crtdl_preprocessing before you start the pipeline")
@@ -675,7 +676,7 @@ func TestPreflightRun_FailsWhenEnrichmentProducesInvalidCRTDL(t *testing.T) {
 	config := preflightStartConfig(t)
 	config.Services.CRTDLPreprocessing = duplicatingEnrichment()
 
-	_, err := preflight.Run(preflight.ForStart(config, validCRTDLFixture))
+	_, err := preflight.Run(preflight.ForStart(config, testhelpers.ValidCRTDLFixture))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "duplicate-csv-filename")
@@ -821,7 +822,7 @@ func TestPreflightLogLookupReport_LogsVersion(t *testing.T) {
 func TestPreflightRun_ReturnsLookupReportWhenCRTDLDoesNotMatchLookup(t *testing.T) {
 	config := preflightFlatteningConfig(parentMismatchLookup(t), models.StepLocalImport, models.StepFlattening)
 
-	res, err := preflight.Run(preflight.ForStart(config, validCRTDLFixture))
+	res, err := preflight.Run(preflight.ForStart(config, testhelpers.ValidCRTDLFixture))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CRTDL does not match the lookup file")

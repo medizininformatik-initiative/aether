@@ -14,6 +14,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // lookupRecordingStep records the lookup file in the step context.
@@ -32,13 +33,13 @@ func (s *lookupRecordingStep) Run(ctx *pipeline.StepContext) (pipeline.StepResul
 func TestRunLoop_HandsOptionsLookupToStepContext(t *testing.T) {
 	first := &lookupRecordingStep{name: models.StepLocalImport}
 	second := &lookupRecordingStep{name: models.StepDIMP}
-	job := seamLoopJob(t, map[models.StepName]pipeline.Step{
+	job := testhelpers.SeamLoopJob(t, map[models.StepName]pipeline.Step{
 		models.StepLocalImport: first,
 		models.StepDIMP:        second,
 	})
 	lookup := &services.LookupFile{Version: "v1"}
 
-	_, err := pipeline.RunLoop(job, seamLogger(), pipeline.RunOptions{Lookup: lookup})
+	_, err := pipeline.RunLoop(job, testhelpers.SeamLogger(), pipeline.RunOptions{Lookup: lookup})
 
 	require.NoError(t, err)
 	assert.Same(t, lookup, first.lookup)
@@ -47,10 +48,10 @@ func TestRunLoop_HandsOptionsLookupToStepContext(t *testing.T) {
 
 func TestRunLoop_LeavesStepContextLookupNilWithoutOption(t *testing.T) {
 	step := &lookupRecordingStep{name: models.StepLocalImport}
-	job := seamJobWithSteps(t, []models.StepName{models.StepLocalImport},
+	job := testhelpers.SeamJobWithSteps(t, []models.StepName{models.StepLocalImport},
 		map[models.StepName]pipeline.Step{models.StepLocalImport: step})
 
-	_, err := pipeline.RunLoop(job, seamLogger(), pipeline.RunOptions{})
+	_, err := pipeline.RunLoop(job, testhelpers.SeamLogger(), pipeline.RunOptions{})
 
 	require.NoError(t, err)
 	assert.Nil(t, step.lookup)
@@ -67,19 +68,19 @@ func flatteningLookupHandoffJob(t *testing.T) (*models.PipelineJob, string, *ser
 	require.NoError(t, os.MkdirAll(inputDir, 0o755))
 
 	crtdlPath := filepath.Join(tempDir, "test.json")
-	writeTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
+	testhelpers.WriteTestCRTDL(t, crtdlPath, "group-1", "Patient", "https://example.com/Patient")
 
 	existingLookupPath := filepath.Join(tempDir, "lookup.json")
-	writeTestLookupTable(t, existingLookupPath, "https://example.com/Patient", "Patient")
+	testhelpers.WriteTestLookupTable(t, existingLookupPath, "https://example.com/Patient", "Patient")
 	lookup, err := services.LoadLookupFile(existingLookupPath)
 	require.NoError(t, err)
 
 	patient := map[string]any{"resourceType": "Patient", "id": "1"}
-	prov := makeProvenance("prov-1", "Patient/1", "different-group-id")
-	writeTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{makeBundle("b1", patient, prov)})
+	prov := testhelpers.MakeProvenance("prov-1", "Patient/1", "different-group-id")
+	testhelpers.WriteTestNDJSON(t, filepath.Join(inputDir, "test.ndjson"), []map[string]any{testhelpers.MakeBundle("b1", patient, prov)})
 
 	missingLookupPath := filepath.Join(tempDir, "absent.json")
-	job := createFlatteningTestJob(healthyFlattenerURL(t), missingLookupPath, crtdlPath)
+	job := testhelpers.CreateFlatteningTestJob(testhelpers.HealthyFlattenerURL(t), missingLookupPath, crtdlPath)
 	return job, jobDir, lookup
 }
 
@@ -89,7 +90,7 @@ func TestFlatteningStep_UsesLookupOfContextWithoutReadingFile(t *testing.T) {
 	err := pipeline.RunStep(models.StepFlattening, &pipeline.StepContext{
 		Job:    job,
 		Layout: services.NewJobLayoutForDir(jobDir, job.Config.Pipeline.EnabledSteps),
-		Logger: createFlatteningTestLogger(),
+		Logger: testhelpers.CreateFlatteningTestLogger(),
 		Lookup: lookup,
 	})
 
@@ -99,7 +100,7 @@ func TestFlatteningStep_UsesLookupOfContextWithoutReadingFile(t *testing.T) {
 func TestFlatteningStep_LoadsLookupFileWhenContextHasNoLookup(t *testing.T) {
 	job, jobDir, _ := flatteningLookupHandoffJob(t)
 
-	err := runPipelineStep(models.StepFlattening, job, jobDir, createFlatteningTestLogger())
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, testhelpers.CreateFlatteningTestLogger())
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to load lookup tables")

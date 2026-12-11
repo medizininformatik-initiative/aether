@@ -13,6 +13,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // TestCalculateBundleSize verifies that CalculateJSONSize returns accurate byte counts
@@ -49,7 +50,7 @@ func TestCalculateBundleSize(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			bundle := CreateTestBundle(tc.entryCount, tc.entrySizeKB)
+			bundle := testhelpers.CreateTestBundle(tc.entryCount, tc.entrySizeKB)
 
 			size, err := models.CalculateJSONSize(bundle)
 			require.NoError(t, err)
@@ -122,7 +123,7 @@ func TestShouldSplit(t *testing.T) {
 // TestExtractBundleMetadata verifies metadata extraction from Bundle
 func TestExtractBundleMetadata(t *testing.T) {
 	t.Run("Extract from valid Bundle", func(t *testing.T) {
-		bundle := CreateTestBundle(10, 1)
+		bundle := testhelpers.CreateTestBundle(10, 1)
 
 		metadata, err := lib.ExtractBundleMetadata(bundle)
 		require.NoError(t, err)
@@ -318,7 +319,7 @@ func TestMaxChunkWrapperSize_SizesIDWithLastChunkIndex(t *testing.T) {
 
 // TestExtractEntriesFromBundle verifies entry extraction
 func TestExtractEntriesFromBundle(t *testing.T) {
-	bundle := CreateTestBundle(5, 1)
+	bundle := testhelpers.CreateTestBundle(5, 1)
 
 	entries, err := lib.ExtractEntriesFromBundle(bundle)
 	require.NoError(t, err)
@@ -335,7 +336,7 @@ func TestExtractEntriesFromBundle(t *testing.T) {
 // TestPartitionEntriesGreedyAlgorithm verifies entry partitioning preserves order and respects threshold
 func TestPartitionEntriesGreedyAlgorithm(t *testing.T) {
 	// Create Bundle with 100 entries of ~100KB each
-	bundle := CreateTestBundle(100, 100)
+	bundle := testhelpers.CreateTestBundle(100, 100)
 	entries, err := lib.ExtractEntriesFromBundle(bundle)
 	require.NoError(t, err)
 
@@ -474,7 +475,7 @@ func TestSplitBundleChunksStayWithinThreshold(t *testing.T) {
 // TestBundleMetadataRoundTrip verifies metadata survives extraction and restoration
 func TestBundleMetadataRoundTrip(t *testing.T) {
 	// Create original Bundle
-	original := CreateTestBundle(50, 10)
+	original := testhelpers.CreateTestBundle(50, 10)
 	originalMetadata, err := lib.ExtractBundleMetadata(original)
 	require.NoError(t, err)
 

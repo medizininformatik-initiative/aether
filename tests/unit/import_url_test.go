@@ -16,6 +16,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // TestDownloadFromURL_Success verifies successful download from HTTP URL
@@ -103,7 +104,7 @@ func TestDownloadFromURL_HTTP500(t *testing.T) {
 	tempDir := t.TempDir()
 	destDir := filepath.Join(tempDir, "download")
 	logger := lib.NewLogger(lib.LogLevelInfo)
-	httpClient := FastHTTPClient(logger)
+	httpClient := testhelpers.FastHTTPClient(logger)
 
 	// Execute download
 	downloadedFiles, err := services.DownloadFromURL(server.URL+"/error.ndjson", destDir, httpClient, logger, false, false, "")

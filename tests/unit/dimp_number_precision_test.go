@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/medizininformatik-initiative/aether/internal/models"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 const numberFixture = `"a":1.50,"b":0.000000120,"c":12345678901234567891,"d":100.0,` +
@@ -46,7 +47,7 @@ func runDIMPInDir(t *testing.T, dimpURL, tmpDir, content string) {
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(importDir, "patients.ndjson"), []byte(content), 0644))
-	require.NoError(t, runPipelineStep(models.StepDIMP, createDIMPTestJob(dimpURL), tmpDir, createDIMPTestLogger()))
+	require.NoError(t, testhelpers.RunPipelineStep(models.StepDIMP, testhelpers.CreateDIMPTestJob(dimpURL), tmpDir, testhelpers.CreateDIMPTestLogger()))
 }
 
 func TestExecuteDIMPStep_KeepsNumberTextOfDIMPResponse(t *testing.T) {
@@ -85,9 +86,9 @@ func TestExecuteDIMPStep_KeepsNumberTextOfSplitBundle(t *testing.T) {
 	importDir := filepath.Join(tmpDir, "import")
 	require.NoError(t, os.MkdirAll(importDir, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(importDir, "bundles.ndjson"), []byte(bundle), 0644))
-	job := createDIMPTestJob(server.URL)
+	job := testhelpers.CreateDIMPTestJob(server.URL)
 	job.Config.Services.DIMP.BundleSplitThresholdMB = 1
-	require.NoError(t, runPipelineStep(models.StepDIMP, job, tmpDir, createDIMPTestLogger()))
+	require.NoError(t, testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, testhelpers.CreateDIMPTestLogger()))
 
 	out, err := os.ReadFile(filepath.Join(tmpDir, "dimp", "dimped_bundles.ndjson"))
 	require.NoError(t, err)
@@ -111,8 +112,8 @@ func TestExecuteValidationStep_KeepsNumberTextForValidator(t *testing.T) {
 	content := `{"resourceType":"Observation","id":"o1",` + numberFixture + "}\n"
 	require.NoError(t, os.WriteFile(filepath.Join(importDir, "Observation.ndjson"), []byte(content), 0644))
 
-	job := createValidationTestJob(server.URL)
-	require.NoError(t, runPipelineStep(models.StepValidation, job, tmpDir, createValidationTestLogger()))
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	require.NoError(t, testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, testhelpers.CreateValidationTestLogger()))
 
 	body, _ := received.Load().(string)
 	assertNumberLiterals(t, body, 1)

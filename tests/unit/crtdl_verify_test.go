@@ -9,21 +9,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
-// validCRTDLFixture is a CRTDL document that the schema and the
-// cross-reference checks accept without findings.
-const validCRTDLFixture = "../../internal/lib/crtdl/testdata/diagnosis_linked_with_encounter_corrected.json"
-
 func TestVerifyCRTDLFileAcceptsValidFile(t *testing.T) {
-	require.NoError(t, services.VerifyCRTDLFile(validCRTDLFixture))
+	require.NoError(t, services.VerifyCRTDLFile(testhelpers.ValidCRTDLFixture))
 }
 
 // mutateCRTDLFixture loads the valid fixture, applies the mutation, and
 // writes the result to a file in a temporary directory.
 func mutateCRTDLFixture(t *testing.T, mutate func(doc map[string]any)) string {
 	t.Helper()
-	mutated := mutateCRTDLBytes(t, mutate)
+	mutated := testhelpers.MutateCRTDLBytes(t, mutate)
 	path := filepath.Join(t.TempDir(), "crtdl.json")
 	require.NoError(t, os.WriteFile(path, mutated, 0o644))
 	return path
@@ -190,7 +187,7 @@ func TestParseCRTDLRejectsUnresolvedLinkedGroup(t *testing.T) {
 }
 
 func TestVerifyCRTDLBytesAcceptsValidDocument(t *testing.T) {
-	data, err := os.ReadFile(validCRTDLFixture)
+	data, err := os.ReadFile(testhelpers.ValidCRTDLFixture)
 	require.NoError(t, err)
 
 	require.NoError(t, services.VerifyCRTDLBytes(data))

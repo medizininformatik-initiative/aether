@@ -18,16 +18,15 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
-
-const cohortCRTDLContent = `{"cohortDefinition":{"version":"1.0.0"},"dataExtraction":{"attributeGroups":[]}}`
 
 // newCohortSubmitClient returns a TORCH client for server and the path of a
 // CRTDL file.
 func newCohortSubmitClient(t *testing.T, server *httptest.Server, logger *lib.Logger) (*services.TORCHClient, string) {
 	t.Helper()
 	crtdlPath := filepath.Join(t.TempDir(), "crtdl.json")
-	require.NoError(t, os.WriteFile(crtdlPath, []byte(cohortCRTDLContent), 0o600))
+	require.NoError(t, os.WriteFile(crtdlPath, []byte(testhelpers.CohortCRTDLContent), 0o600))
 
 	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1, InitialBackoffMs: 10, MaxBackoffMs: 10}, models.TLSConfig{}, logger)
 	client := services.NewTORCHClient(models.TORCHConfig{
@@ -76,7 +75,7 @@ func TestTORCHClient_SubmitExtraction_SendsPatientParametersAfterCRTDLInOrder(t 
 	assert.Equal(t, "Parameters", got.ResourceType)
 	require.Len(t, got.Parameter, 4)
 	assert.Equal(t, "crtdl", got.Parameter[0].Name)
-	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte(cohortCRTDLContent)), got.Parameter[0].ValueBase64Binary)
+	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte(testhelpers.CohortCRTDLContent)), got.Parameter[0].ValueBase64Binary)
 	for i, id := range []string{"pat-alpha-7f3", "Patient/pat-bravo-9c1", "pat-charlie-2d5"} {
 		assert.Equal(t, "patient", got.Parameter[i+1].Name)
 		assert.Equal(t, id, got.Parameter[i+1].ValueString)
@@ -96,7 +95,7 @@ func TestTORCHClient_SubmitExtraction_WithoutPatientIDsSendsCRTDLOnly(t *testing
 			require.NoError(t, err)
 			require.Len(t, bodies, 1)
 			want := `{"resourceType":"Parameters","parameter":[{"name":"crtdl","valueBase64Binary":"` +
-				base64.StdEncoding.EncodeToString([]byte(cohortCRTDLContent)) + `"}]}`
+				base64.StdEncoding.EncodeToString([]byte(testhelpers.CohortCRTDLContent)) + `"}]}`
 			assert.Equal(t, want, string(bodies[0]))
 		})
 	}
@@ -161,7 +160,7 @@ func TestTORCHClient_SubmitExtraction_LogsOnlyTheCountOfPatientIDs(t *testing.T)
 func TestTORCHClient_SubmitExtraction_InvalidBaseURLFailsBeforeAnyRequest(t *testing.T) {
 	logger := lib.NewLogger(lib.LogLevelError)
 	crtdlPath := filepath.Join(t.TempDir(), "crtdl.json")
-	require.NoError(t, os.WriteFile(crtdlPath, []byte(cohortCRTDLContent), 0o600))
+	require.NoError(t, os.WriteFile(crtdlPath, []byte(testhelpers.CohortCRTDLContent), 0o600))
 	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1, InitialBackoffMs: 10, MaxBackoffMs: 10}, models.TLSConfig{}, logger)
 	client := services.NewTORCHClient(models.TORCHConfig{
 		BaseURL: "http://[::1",

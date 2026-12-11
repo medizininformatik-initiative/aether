@@ -15,6 +15,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services/servicestest"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // memoryTestPatient returns a Patient with many small nested values, like a
@@ -46,7 +47,7 @@ func memoryTestPatient(i int) map[string]any {
 			"country":    "DE",
 		}
 	}
-	p := batchingPatient(fmt.Sprintf("p%d", i))
+	p := testhelpers.BatchingPatient(fmt.Sprintf("p%d", i))
 	p["name"] = names
 	p["extension"] = extensions
 	p["address"] = addresses
@@ -68,7 +69,7 @@ func writeMemoryTestInput(t *testing.T, inputDir string, count int) {
 	for i := range count {
 		patients = append(patients, memoryTestPatient(i))
 		if len(patients) == cap(patients) || i == count-1 {
-			require.NoError(t, enc.Encode(linkedBundle(patients...)))
+			require.NoError(t, enc.Encode(testhelpers.LinkedBundle(patients...)))
 			patients = patients[:0]
 		}
 	}
@@ -82,7 +83,7 @@ func TestFlatteningStep_BatchHeapStaysNearItsJSONSize(t *testing.T) {
 		patientCount = 30_000
 		batchMB      = 20
 	)
-	job, jobDir, inputDir := newBatchingJob(t)
+	job, jobDir, inputDir := testhelpers.NewBatchingJob(t)
 	job.Config.Services.Flattening.BatchSizeMB = batchMB
 	writeMemoryTestInput(t, inputDir, patientCount)
 
@@ -110,21 +111,21 @@ func TestFlatteningStep_BatchHeapStaysNearItsJSONSize(t *testing.T) {
 			return nil, nil
 		},
 	}
-	installFakeFlattener(t, fake)
+	testhelpers.InstallFakeFlattener(t, fake)
 
 	var m runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&m)
 	baseline = m.HeapAlloc
 
-	stopCapture := captureStdoutForTest(t)
-	err := runPipelineStep(models.StepFlattening, job, jobDir, lib.NewLogger(lib.LogLevelError))
+	stopCapture := testhelpers.CaptureStdoutForTest(t)
+	err := testhelpers.RunPipelineStep(models.StepFlattening, job, jobDir, lib.NewLogger(lib.LogLevelError))
 	stopCapture()
 	require.NoError(t, err)
 
 	require.GreaterOrEqual(t, calls, 2, "the input must be larger than one batch")
-	require.GreaterOrEqual(t, batchBytes, batchMB*oneMiB, "a batch flushes when it reaches the limit")
-	require.Less(t, batchBytes, batchMB*oneMiB+4096, "a batch flushes at the first resource that reaches the limit")
+	require.GreaterOrEqual(t, batchBytes, batchMB*testhelpers.OneMiB, "a batch flushes when it reaches the limit")
+	require.Less(t, batchBytes, batchMB*testhelpers.OneMiB+4096, "a batch flushes at the first resource that reaches the limit")
 	ratio := float64(heapGrowth) / float64(batchBytes)
 	t.Logf("batch bytes %d, heap growth %d, ratio %.2f", batchBytes, heapGrowth, ratio)
 	assert.Greater(t, ratio, 0.5, "the measurement must see the batch")

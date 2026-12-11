@@ -1,7 +1,6 @@
 package unit
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,37 +12,8 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
-
-// crtdlWithoutPatientIdentifier is a schema-valid CRTDL whose Patient
-// attribute group has no identifier attribute. The enrichment should add
-// Patient.identifier so downstream steps (flattening) see the enriched group.
-func crtdlWithoutPatientIdentifier() map[string]any {
-	crtdl := validCRTDLEnvelope()
-	crtdl["dataExtraction"] = map[string]any{
-		"attributeGroups": []map[string]any{
-			{
-				"id":             "patient-group",
-				"name":           "PatientPseudonymisiert",
-				"groupReference": "https://www.medizininformatik-initiative.de/fhir/core/modul-person/StructureDefinition/PatientPseudonymisiert",
-				"attributes": []map[string]any{
-					{"attributeRef": "Patient.id", "mustHave": true},
-					{"attributeRef": "Patient.gender", "mustHave": false},
-				},
-			},
-		},
-	}
-	return crtdl
-}
-
-func writeCRTDLFile(t *testing.T, dir, filename string, content map[string]any) string {
-	t.Helper()
-	path := filepath.Join(dir, filename)
-	bytes, err := json.Marshal(content)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, bytes, 0644))
-	return path
-}
 
 func newJobForPrep(t *testing.T, jobsDir, jobID, crtdlPath string, preprocessing models.CRTDLPreprocessingConfig) *models.PipelineJob {
 	t.Helper()
@@ -84,7 +54,7 @@ func TestPrepareCRTDL_PreprocessingDisabled_CopiesOriginalToJobDir(t *testing.T)
 	jobsDir := filepath.Join(tempDir, "jobs")
 	jobID := "job-disabled"
 
-	crtdlPath := writeCRTDLFile(t, tempDir, "input.json", crtdlWithoutPatientIdentifier())
+	crtdlPath := testhelpers.WriteCRTDLFile(t, tempDir, "input.json", testhelpers.CrtdlWithoutPatientIdentifier())
 	job := newJobForPrep(t, jobsDir, jobID, crtdlPath, models.CRTDLPreprocessingConfig{Enabled: false})
 
 	require.NoError(t, pipeline.PrepareCRTDL(job, lib.NewLogger(lib.LogLevelDebug)))
@@ -105,7 +75,7 @@ func TestPrepareCRTDL_PreprocessingEnabled_AppliesEnrichmentAndSavesEnrichedFile
 	jobsDir := filepath.Join(tempDir, "jobs")
 	jobID := "job-enriched"
 
-	crtdlPath := writeCRTDLFile(t, tempDir, "input.json", crtdlWithoutPatientIdentifier())
+	crtdlPath := testhelpers.WriteCRTDLFile(t, tempDir, "input.json", testhelpers.CrtdlWithoutPatientIdentifier())
 	preprocessing := models.CRTDLPreprocessingConfig{
 		Enabled: true,
 		Enrichments: []models.GroupEnrichment{
@@ -148,7 +118,7 @@ func TestPrepareCRTDL_PreprocessingEnabledButNoEnrichments_FallsBackToCopy(t *te
 	jobsDir := filepath.Join(tempDir, "jobs")
 	jobID := "job-empty-enrich"
 
-	crtdlPath := writeCRTDLFile(t, tempDir, "input.json", crtdlWithoutPatientIdentifier())
+	crtdlPath := testhelpers.WriteCRTDLFile(t, tempDir, "input.json", testhelpers.CrtdlWithoutPatientIdentifier())
 	job := newJobForPrep(t, jobsDir, jobID, crtdlPath, models.CRTDLPreprocessingConfig{
 		Enabled:     true,
 		Enrichments: []models.GroupEnrichment{},
@@ -172,7 +142,7 @@ func TestPrepareCRTDL_Idempotent_SkipsWhenCRTDLPathAlreadyInJobDir(t *testing.T)
 	jobsDir := filepath.Join(tempDir, "jobs")
 	jobID := "job-idempotent"
 
-	crtdlPath := writeCRTDLFile(t, tempDir, "input.json", crtdlWithoutPatientIdentifier())
+	crtdlPath := testhelpers.WriteCRTDLFile(t, tempDir, "input.json", testhelpers.CrtdlWithoutPatientIdentifier())
 	job := newJobForPrep(t, jobsDir, jobID, crtdlPath, models.CRTDLPreprocessingConfig{
 		Enabled: true,
 		Enrichments: []models.GroupEnrichment{
@@ -233,7 +203,7 @@ func TestPrepareCRTDL_RejectsEnrichmentResultThatBreaksSchema(t *testing.T) {
 	tempDir := t.TempDir()
 	jobsDir := filepath.Join(tempDir, "jobs")
 
-	crtdlPath := writeCRTDLFile(t, tempDir, "input.json", crtdlWithoutPatientIdentifier())
+	crtdlPath := testhelpers.WriteCRTDLFile(t, tempDir, "input.json", testhelpers.CrtdlWithoutPatientIdentifier())
 	job := newJobForPrep(t, jobsDir, "job-bad-enrichment", crtdlPath, models.CRTDLPreprocessingConfig{
 		Enabled: true,
 		Enrichments: []models.GroupEnrichment{
@@ -259,7 +229,7 @@ func TestPrepareCRTDL_RejectedEnrichment_WritesNoFileAndKeepsPath(t *testing.T) 
 	jobsDir := filepath.Join(tempDir, "jobs")
 	jobID := "job-rejected-enrichment"
 
-	crtdlPath := writeCRTDLFile(t, tempDir, "input.json", crtdlWithoutPatientIdentifier())
+	crtdlPath := testhelpers.WriteCRTDLFile(t, tempDir, "input.json", testhelpers.CrtdlWithoutPatientIdentifier())
 	job := newJobForPrep(t, jobsDir, jobID, crtdlPath, models.CRTDLPreprocessingConfig{
 		Enabled: true,
 		Enrichments: []models.GroupEnrichment{
@@ -290,7 +260,7 @@ func TestPrepareCRTDL_RejectsUnresolvableLinkedGroup(t *testing.T) {
 	jobID := "job-unresolvable-link"
 	unknownProfile := "https://www.example.org/fhir/StructureDefinition/Unknown"
 
-	crtdlPath := writeCRTDLFile(t, tempDir, "input.json", crtdlWithoutPatientIdentifier())
+	crtdlPath := testhelpers.WriteCRTDLFile(t, tempDir, "input.json", testhelpers.CrtdlWithoutPatientIdentifier())
 	job := newJobForPrep(t, jobsDir, jobID, crtdlPath, models.CRTDLPreprocessingConfig{
 		Enabled: true,
 		Enrichments: []models.GroupEnrichment{
@@ -343,7 +313,7 @@ func TestPrepareCRTDL_InputInJobDirWithDifferentName_NotConsideredPrepared(t *te
 	require.NoError(t, os.MkdirAll(jobDir, 0755))
 
 	// CRTDL lives inside jobDir but under a non-canonical filename.
-	otherNamePath := writeCRTDLFile(t, jobDir, "user-supplied.json", crtdlWithoutPatientIdentifier())
+	otherNamePath := testhelpers.WriteCRTDLFile(t, jobDir, "user-supplied.json", testhelpers.CrtdlWithoutPatientIdentifier())
 
 	job := &models.PipelineJob{
 		JobID:       jobID,
@@ -377,7 +347,7 @@ func TestPrepareCRTDL_PreprocessingDisabled_FailsWhenJobDirUnwritable(t *testing
 	jobsDir := filepath.Join(tempDir, "jobs-as-file")
 	require.NoError(t, os.WriteFile(jobsDir, []byte("not a directory"), 0644))
 
-	crtdlPath := writeCRTDLFile(t, tempDir, "input.json", crtdlWithoutPatientIdentifier())
+	crtdlPath := testhelpers.WriteCRTDLFile(t, tempDir, "input.json", testhelpers.CrtdlWithoutPatientIdentifier())
 
 	job := &models.PipelineJob{
 		JobID:       "job-bad-jobdir",

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/medizininformatik-initiative/aether/internal/lib/flattenlookup"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // lookupDoc wraps a JSON elements object into a one-table lookup document
@@ -21,12 +22,10 @@ func lookupDoc(elements string) []byte {
 	]`)
 }
 
-const viewDef = `{"column": [{"name": "value", "path": "value", "type": "string"}]}`
-
 func TestFlattenlookupValidFileIsValidWithoutFindings(t *testing.T) {
 	result := flattenlookup.Validate(lookupDoc(`{
-		"Patient.name": {"viewDefinition": ` + viewDef + `, "children": ["Patient.name.family"]},
-		"Patient.name.family": {"viewDefinition": ` + viewDef + `}
+		"Patient.name": {"viewDefinition": ` + testhelpers.ViewDef + `, "children": ["Patient.name.family"]},
+		"Patient.name.family": {"viewDefinition": ` + testhelpers.ViewDef + `}
 	}`))
 
 	assert.True(t, result.Valid())
@@ -37,9 +36,9 @@ func TestFlattenlookupErrorFindingMakesResultInvalid(t *testing.T) {
 	// Two elements claim "Patient.name.family" as a child, so the
 	// multiple-parents error fires.
 	result := flattenlookup.Validate(lookupDoc(`{
-		"Patient.name": {"viewDefinition": ` + viewDef + `, "children": ["Patient.name.family"]},
-		"Patient.other": {"viewDefinition": ` + viewDef + `, "children": ["Patient.name.family"]},
-		"Patient.name.family": {"viewDefinition": ` + viewDef + `}
+		"Patient.name": {"viewDefinition": ` + testhelpers.ViewDef + `, "children": ["Patient.name.family"]},
+		"Patient.other": {"viewDefinition": ` + testhelpers.ViewDef + `, "children": ["Patient.name.family"]},
+		"Patient.name.family": {"viewDefinition": ` + testhelpers.ViewDef + `}
 	}`))
 
 	assert.False(t, result.Valid())
@@ -55,8 +54,8 @@ func TestFlattenlookupWarningFindingKeepsResultValid(t *testing.T) {
 	// "Patient.other" does not extend "Patient.name", so the parent-not-prefix
 	// warning fires; a warning alone does not invalidate the file.
 	result := flattenlookup.Validate(lookupDoc(`{
-		"Patient.name": {"viewDefinition": ` + viewDef + `, "children": ["Patient.other"]},
-		"Patient.other": {"viewDefinition": ` + viewDef + `}
+		"Patient.name": {"viewDefinition": ` + testhelpers.ViewDef + `, "children": ["Patient.other"]},
+		"Patient.other": {"viewDefinition": ` + testhelpers.ViewDef + `}
 	}`))
 
 	assert.True(t, result.Valid())
@@ -69,8 +68,8 @@ func TestFlattenlookupVerboseReportsDeprecatedParent(t *testing.T) {
 	// The stored parent agrees with the derived link, so the file has no
 	// defect. Only verbose mode reports the deprecated field.
 	doc := lookupDoc(`{
-		"Patient.name": {"viewDefinition": ` + viewDef + `, "children": ["Patient.name.family"]},
-		"Patient.name.family": {"viewDefinition": ` + viewDef + `, "parent": "Patient.name"}
+		"Patient.name": {"viewDefinition": ` + testhelpers.ViewDef + `, "children": ["Patient.name.family"]},
+		"Patient.name.family": {"viewDefinition": ` + testhelpers.ViewDef + `, "parent": "Patient.name"}
 	}`)
 
 	quiet := flattenlookup.Validate(doc)
@@ -90,9 +89,9 @@ func TestFlattenlookupStoredParentMismatchIsAWarning(t *testing.T) {
 	// The stored parent names an element that does not list this element in
 	// its children, so the derived link disagrees with the stored one.
 	result := flattenlookup.Validate(lookupDoc(`{
-		"Patient.name": {"viewDefinition": ` + viewDef + `, "children": ["Patient.name.family"]},
-		"Patient.name.family": {"viewDefinition": ` + viewDef + `},
-		"Patient.name.given": {"viewDefinition": ` + viewDef + `, "parent": "Patient.name"}
+		"Patient.name": {"viewDefinition": ` + testhelpers.ViewDef + `, "children": ["Patient.name.family"]},
+		"Patient.name.family": {"viewDefinition": ` + testhelpers.ViewDef + `},
+		"Patient.name.given": {"viewDefinition": ` + testhelpers.ViewDef + `, "parent": "Patient.name"}
 	}`))
 
 	assert.True(t, result.Valid())
@@ -108,9 +107,9 @@ func TestFlattenlookupAmbiguousChildReportsOnlyMultipleParents(t *testing.T) {
 	// Two elements claim the same child, which is one defect. The stored
 	// parent on the child must not add a second finding for it.
 	result := flattenlookup.Validate(lookupDoc(`{
-		"Patient.name": {"viewDefinition": ` + viewDef + `, "children": ["Patient.name.family"]},
-		"Patient.contact": {"viewDefinition": ` + viewDef + `, "children": ["Patient.name.family"]},
-		"Patient.name.family": {"viewDefinition": ` + viewDef + `, "parent": "Patient.name"}
+		"Patient.name": {"viewDefinition": ` + testhelpers.ViewDef + `, "children": ["Patient.name.family"]},
+		"Patient.contact": {"viewDefinition": ` + testhelpers.ViewDef + `, "children": ["Patient.name.family"]},
+		"Patient.name.family": {"viewDefinition": ` + testhelpers.ViewDef + `, "parent": "Patient.name"}
 	}`))
 
 	assert.False(t, result.Valid())

@@ -14,7 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,25 +21,8 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/send"
-	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
-
-func transferSendConfig(url string) models.SendConfig {
-	return models.SendConfig{
-		URL:    url,
-		SendAs: models.SendModeTransferLoad,
-		Transfer: models.TransferConfig{
-			ProjectIdentifier:      "TEST-PROJECT",
-			OrganizationIdentifier: "test.hospital.de",
-		},
-	}
-}
-
-func writeSendFile(t *testing.T, path, content string) {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-}
 
 func TestSend_TransferLoad_UploadsBinaryPerFileAndOneDocumentReference(t *testing.T) {
 	var mu sync.Mutex
@@ -59,18 +41,18 @@ func TestSend_TransferLoad_UploadsBinaryPerFileAndOneDocumentReference(t *testin
 	dir := t.TempDir()
 	csvPath := filepath.Join(dir, "Patient.csv")
 	ndjsonPath := filepath.Join(dir, "sub", "Observation.ndjson")
-	writeSendFile(t, csvPath, "id\n1\n")
-	writeSendFile(t, ndjsonPath, `{"resourceType":"Observation"}`+"\n")
+	testhelpers.WriteSendFile(t, csvPath, "id\n1\n")
+	testhelpers.WriteSendFile(t, ndjsonPath, `{"resourceType":"Observation"}`+"\n")
 
 	result, err := send.Send(context.Background(), send.Request{
 		JobID:  "job-1",
-		Config: transferSendConfig(server.URL),
-		Retry:  FastRetryConfig(),
+		Config: testhelpers.TransferSendConfig(server.URL),
+		Retry:  testhelpers.FastRetryConfig(),
 		Files: []send.File{
 			{Path: csvPath, Name: "Patient.csv"},
 			{Path: ndjsonPath, Name: filepath.Join("sub", "Observation.ndjson")},
 		},
-		State: transferState(dir),
+		State: testhelpers.TransferState(dir),
 	}, lib.NewLogger(lib.LogLevelError))
 	require.NoError(t, err)
 	assert.Equal(t, 2, result.FilesProcessed)
@@ -94,42 +76,17 @@ func TestSend_TransferLoad_UploadsBinaryPerFileAndOneDocumentReference(t *testin
 	assert.ElementsMatch(t, []string{"Patient.csv", "Observation.ndjson"}, entryNames)
 }
 
-func s3SendConfig() models.SendConfig {
-	return models.SendConfig{
-		SendAs: models.SendModeS3Upload,
-		S3: models.S3Config{
-			Region:          "eu-central-1",
-			Bucket:          "test-bucket",
-			AccessKeyID:     "AKIAIOSFODNN7EXAMPLE",
-			SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-			Timeout:         30 * time.Minute,
-		},
-	}
-}
-
-func installMockS3(t *testing.T) *services.MockS3Uploader {
-	t.Helper()
-	mock := &services.MockS3Uploader{Bucket: "test-bucket"}
-	send.SetS3UploaderFactoryForTesting(func(s3Config models.S3Config, _ models.AuthConfig, _ models.TLSConfig, _ *lib.Logger) (services.S3Uploader, error) {
-		mock.Bucket = s3Config.Bucket
-		mock.Endpoint = s3Config.Endpoint
-		return mock, nil
-	})
-	t.Cleanup(send.ResetS3UploaderFactory)
-	return mock
-}
-
 func TestSend_S3Upload_UsesJobIDAndNameAsKeyAndWritesManifest(t *testing.T) {
-	mock := installMockS3(t)
+	mock := testhelpers.InstallMockS3(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sub", "Patient.csv")
-	writeSendFile(t, path, "id\n1\n")
+	testhelpers.WriteSendFile(t, path, "id\n1\n")
 	manifestPath := filepath.Join(dir, "manifest.json")
 
 	result, err := send.Send(context.Background(), send.Request{
 		JobID:  "job-s3",
-		Config: s3SendConfig(),
-		Retry:  FastRetryConfig(),
+		Config: testhelpers.S3SendConfig(),
+		Retry:  testhelpers.FastRetryConfig(),
 		Files:  []send.File{{Path: path, Name: filepath.Join("sub", "Patient.csv")}},
 		State:  send.State{ManifestPath: manifestPath},
 	}, lib.NewLogger(lib.LogLevelError))
@@ -139,26 +96,26 @@ func TestSend_S3Upload_UsesJobIDAndNameAsKeyAndWritesManifest(t *testing.T) {
 
 	manifest, err := models.LoadSendManifest(manifestPath)
 	require.NoError(t, err)
-	assert.True(t, manifest.HasRecordWithHash(filepath.Join("sub", "Patient.csv"), rawSHA256(t, path)))
+	assert.True(t, manifest.HasRecordWithHash(filepath.Join("sub", "Patient.csv"), testhelpers.RawSHA256(t, path)))
 }
 
 func TestSend_S3Upload_SkipsFilesAlreadyInManifest(t *testing.T) {
-	mock := installMockS3(t)
+	mock := testhelpers.InstallMockS3(t)
 	dir := t.TempDir()
 	done := filepath.Join(dir, "done.csv")
 	todo := filepath.Join(dir, "todo.csv")
-	writeSendFile(t, done, "a\n")
-	writeSendFile(t, todo, "b\n")
+	testhelpers.WriteSendFile(t, done, "a\n")
+	testhelpers.WriteSendFile(t, todo, "b\n")
 	manifestPath := filepath.Join(dir, "manifest.json")
 
 	manifest := models.NewSendManifest("job-resume", models.SendTarget{Bucket: "test-bucket", Region: "eu-central-1"})
-	manifest.Record("done.csv", rawSHA256(t, done))
+	manifest.Record("done.csv", testhelpers.RawSHA256(t, done))
 	require.NoError(t, models.SaveSendManifest(manifest, manifestPath))
 
 	_, err := send.Send(context.Background(), send.Request{
 		JobID:  "job-resume",
-		Config: s3SendConfig(),
-		Retry:  FastRetryConfig(),
+		Config: testhelpers.S3SendConfig(),
+		Retry:  testhelpers.FastRetryConfig(),
 		Files:  []send.File{{Path: done, Name: "done.csv"}, {Path: todo, Name: "todo.csv"}},
 		State:  send.State{ManifestPath: manifestPath},
 	}, lib.NewLogger(lib.LogLevelError))
@@ -174,17 +131,17 @@ func TestSend_DumpsFailedRequestsToStateDir(t *testing.T) {
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "Patient.csv")
-	writeSendFile(t, path, "id\n1\n")
-	dumpState := transferState(dir)
+	testhelpers.WriteSendFile(t, path, "id\n1\n")
+	dumpState := testhelpers.TransferState(dir)
 	dumpState.FailedRequestsDir = filepath.Join(dir, "dumps")
 
-	cfg := transferSendConfig(server.URL)
+	cfg := testhelpers.TransferSendConfig(server.URL)
 	cfg.DumpFailedRequests = true
 
 	_, err := send.Send(context.Background(), send.Request{
 		JobID:  "job-dump",
 		Config: cfg,
-		Retry:  FastRetryConfig(),
+		Retry:  testhelpers.FastRetryConfig(),
 		Files:  []send.File{{Path: path, Name: "Patient.csv"}},
 		State:  dumpState,
 	}, lib.NewLogger(lib.LogLevelError))
@@ -205,9 +162,9 @@ func TestSend_InvalidConfigFailsBeforeAnyRequest(t *testing.T) {
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "Patient.csv")
-	writeSendFile(t, path, "id\n1\n")
+	testhelpers.WriteSendFile(t, path, "id\n1\n")
 
-	cfg := transferSendConfig(server.URL)
+	cfg := testhelpers.TransferSendConfig(server.URL)
 	cfg.Transfer.ProjectIdentifier = ""
 	wantErr := cfg.Validate()
 	require.Error(t, wantErr)
@@ -215,7 +172,7 @@ func TestSend_InvalidConfigFailsBeforeAnyRequest(t *testing.T) {
 	_, err := send.Send(context.Background(), send.Request{
 		JobID:  "job-invalid",
 		Config: cfg,
-		Retry:  FastRetryConfig(),
+		Retry:  testhelpers.FastRetryConfig(),
 		Files:  []send.File{{Path: path, Name: "Patient.csv"}},
 	}, lib.NewLogger(lib.LogLevelError))
 	require.Error(t, err)
@@ -244,8 +201,8 @@ func TestSend_DirectResourceLoad_UploadsCoreFilesFirst(t *testing.T) {
 	dir := t.TempDir()
 	patient := filepath.Join(dir, "Patient.ndjson")
 	core := filepath.Join(dir, "core.ndjson")
-	writeSendFile(t, patient, `{"resourceType":"Patient","id":"patient-file"}`+"\n")
-	writeSendFile(t, core, `{"resourceType":"Organization","id":"core-file"}`+"\n")
+	testhelpers.WriteSendFile(t, patient, `{"resourceType":"Patient","id":"patient-file"}`+"\n")
+	testhelpers.WriteSendFile(t, core, `{"resourceType":"Organization","id":"core-file"}`+"\n")
 
 	_, err := send.Send(context.Background(), send.Request{
 		JobID: "job-direct",
@@ -253,7 +210,7 @@ func TestSend_DirectResourceLoad_UploadsCoreFilesFirst(t *testing.T) {
 			URL:    server.URL,
 			SendAs: models.SendModeDirectResourceLoad,
 		},
-		Retry: FastRetryConfig(),
+		Retry: testhelpers.FastRetryConfig(),
 		Files: []send.File{{Path: patient, Name: "Patient.ndjson"}, {Path: core, Name: "core.ndjson"}},
 	}, lib.NewLogger(lib.LogLevelError))
 	require.NoError(t, err)
@@ -263,9 +220,9 @@ func TestSend_DirectResourceLoad_UploadsCoreFilesFirst(t *testing.T) {
 func TestSend_RejectsBrokenRequestContract(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "Patient.csv")
-	writeSendFile(t, path, "id\n1\n")
+	testhelpers.WriteSendFile(t, path, "id\n1\n")
 	files := []send.File{{Path: path, Name: "Patient.csv"}}
-	dumpConfig := transferSendConfig("http://127.0.0.1:1")
+	dumpConfig := testhelpers.TransferSendConfig("http://127.0.0.1:1")
 	dumpConfig.DumpFailedRequests = true
 
 	tests := []struct {
@@ -275,28 +232,28 @@ func TestSend_RejectsBrokenRequestContract(t *testing.T) {
 	}{
 		{
 			name:    "no files",
-			req:     send.Request{JobID: "job", Config: transferSendConfig("http://127.0.0.1:1")},
+			req:     send.Request{JobID: "job", Config: testhelpers.TransferSendConfig("http://127.0.0.1:1")},
 			wantErr: "no files to send",
 		},
 		{
 			name:    "empty job ID",
-			req:     send.Request{Config: transferSendConfig("http://127.0.0.1:1"), Files: files},
+			req:     send.Request{Config: testhelpers.TransferSendConfig("http://127.0.0.1:1"), Files: files},
 			wantErr: "job ID",
 		},
 		{
 			name:    "s3 without manifest path",
-			req:     send.Request{JobID: "job", Config: s3SendConfig(), Files: files},
+			req:     send.Request{JobID: "job", Config: testhelpers.S3SendConfig(), Files: files},
 			wantErr: "manifest path",
 		},
 		{
 			name: "s3 file without name",
-			req: send.Request{JobID: "job", Config: s3SendConfig(), Files: []send.File{{Path: path}},
+			req: send.Request{JobID: "job", Config: testhelpers.S3SendConfig(), Files: []send.File{{Path: path}},
 				State: send.State{ManifestPath: filepath.Join(dir, "manifest.json")}},
 			wantErr: path,
 		},
 		{
 			name:    "transfer without manifest path",
-			req:     send.Request{JobID: "job", Config: transferSendConfig("http://127.0.0.1:1"), Files: files},
+			req:     send.Request{JobID: "job", Config: testhelpers.TransferSendConfig("http://127.0.0.1:1"), Files: files},
 			wantErr: "transfer manifest path",
 		},
 		{
@@ -307,7 +264,7 @@ func TestSend_RejectsBrokenRequestContract(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			mock := installMockS3(t)
+			mock := testhelpers.InstallMockS3(t)
 			_, err := send.Send(context.Background(), tt.req, lib.NewLogger(lib.LogLevelError))
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.wantErr)
@@ -334,14 +291,14 @@ func TestSend_TransferLoad_ZipEntryNameIsEntryName(t *testing.T) {
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sub", "b.csv")
-	writeSendFile(t, path, "id\n1\n")
+	testhelpers.WriteSendFile(t, path, "id\n1\n")
 
 	_, err := send.Send(context.Background(), send.Request{
 		JobID:  "job-name",
-		Config: transferSendConfig(server.URL),
-		Retry:  FastRetryConfig(),
+		Config: testhelpers.TransferSendConfig(server.URL),
+		Retry:  testhelpers.FastRetryConfig(),
 		Files:  []send.File{{Path: path, Name: "sub/b.csv", EntryName: "sub/b.csv"}},
-		State:  transferState(dir),
+		State:  testhelpers.TransferState(dir),
 	}, lib.NewLogger(lib.LogLevelError))
 	require.NoError(t, err)
 
@@ -363,10 +320,10 @@ func TestSend_TransferLoad_ErrorNamesEntryName(t *testing.T) {
 
 	_, err := send.Send(context.Background(), send.Request{
 		JobID:  "job-name",
-		Config: transferSendConfig(server.URL),
-		Retry:  FastRetryConfig(),
+		Config: testhelpers.TransferSendConfig(server.URL),
+		Retry:  testhelpers.FastRetryConfig(),
 		Files:  []send.File{{Path: filepath.Join(dir, "2024", "a.csv"), Name: "2024/a.csv", EntryName: "2024/a.csv"}},
-		State:  transferState(dir),
+		State:  testhelpers.TransferState(dir),
 	}, lib.NewLogger(lib.LogLevelError))
 
 	require.Error(t, err)
@@ -377,8 +334,8 @@ func TestSend_TransferLoad_UploadsEachBinaryBeforeReadingNextFile(t *testing.T) 
 	dir := t.TempDir()
 	firstPath := filepath.Join(dir, "first.csv")
 	secondPath := filepath.Join(dir, "second.csv")
-	writeSendFile(t, firstPath, "id\n1\n")
-	writeSendFile(t, secondPath, "id\nwritten-before-send\n")
+	testhelpers.WriteSendFile(t, firstPath, "id\n1\n")
+	testhelpers.WriteSendFile(t, secondPath, "id\nwritten-before-send\n")
 
 	var mu sync.Mutex
 	var binaryData []string
@@ -404,13 +361,13 @@ func TestSend_TransferLoad_UploadsEachBinaryBeforeReadingNextFile(t *testing.T) 
 
 	_, err := send.Send(context.Background(), send.Request{
 		JobID:  "job-lazy",
-		Config: transferSendConfig(server.URL),
-		Retry:  FastRetryConfig(),
+		Config: testhelpers.TransferSendConfig(server.URL),
+		Retry:  testhelpers.FastRetryConfig(),
 		Files: []send.File{
 			{Path: firstPath, Name: "first.csv"},
 			{Path: secondPath, Name: "second.csv"},
 		},
-		State: transferState(dir),
+		State: testhelpers.TransferState(dir),
 	}, lib.NewLogger(lib.LogLevelError))
 	require.NoError(t, writeErr)
 	require.NoError(t, err)
@@ -428,28 +385,28 @@ func TestSend_TransferLoad_UploadsEachBinaryBeforeReadingNextFile(t *testing.T) 
 	require.NoError(t, rc.Close())
 	assert.Equal(t, "id\nwritten-by-server\n", string(content))
 
-	manifest, err := models.LoadSendManifest(transferState(dir).TransferManifestPath)
+	manifest, err := models.LoadSendManifest(testhelpers.TransferState(dir).TransferManifestPath)
 	require.NoError(t, err)
-	assert.True(t, manifest.HasRecordWithHash("second.csv", fileSHA256Hex(t, secondPath)),
+	assert.True(t, manifest.HasRecordWithHash("second.csv", testhelpers.FileSHA256Hex(t, secondPath)),
 		"the manifest records the hash of the uploaded content")
 }
 
 func TestSend_TransferLoad_DocumentReferenceIsLastAndLinksBinariesInFileOrder(t *testing.T) {
-	server := newTransferServer(t)
-	req := transferRequest(t, server.URL, "a.csv", "b.csv", "c.csv")
+	server := testhelpers.NewTransferServer(t)
+	req := testhelpers.TransferRequest(t, server.URL, "a.csv", "b.csv", "c.csv")
 
 	_, err := send.Send(context.Background(), req, lib.NewLogger(lib.LogLevelError))
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"Binary", "Binary", "Binary", "DocumentReference"}, server.requestKinds())
-	binaryIDs := server.binaryIDs()
+	assert.Equal(t, []string{"Binary", "Binary", "Binary", "DocumentReference"}, server.RequestKinds())
+	binaryIDs := server.BinaryIDs()
 	require.Len(t, binaryIDs, 3)
-	urls := server.documentReferenceAttachmentURLs(t)
+	urls := server.DocumentReferenceAttachmentURLs(t)
 	require.Len(t, urls, len(binaryIDs))
 	for i, url := range urls {
 		assert.Equal(t, "Binary/"+binaryIDs[i], url)
 	}
-	for _, c := range server.documentReferences[0]["content"].([]any) {
+	for _, c := range server.DocumentReferences[0]["content"].([]any) {
 		attachment := c.(map[string]any)["attachment"].(map[string]any)
 		assert.Equal(t, "application/zip", attachment["contentType"])
 	}

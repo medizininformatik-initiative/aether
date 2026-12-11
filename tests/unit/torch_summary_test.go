@@ -13,6 +13,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 const summaryValueObject = `{"Num-Cohort-Patients":1250,"Num-Final-Patients":830,"Cohort-Query-Duration-Ms":12,"Patient-Exclusions":{"CONSENT_FETCH":412,"DIRECT_LOAD":5,"CASCADING_DELETE":3}}`
@@ -25,7 +26,7 @@ func summaryResponse(extensionURL, valueObject string) string {
 
 func pollTORCHWithBody(t *testing.T, body string) (*services.TORCHClient, []string, error) {
 	t.Helper()
-	return pollTORCHWithBodyAndLogger(t, body, quietLogger())
+	return pollTORCHWithBodyAndLogger(t, body, testhelpers.QuietLogger())
 }
 
 func newSummaryTestClient(baseURL string, logger *lib.Logger) *services.TORCHClient {
@@ -90,7 +91,7 @@ func TestTORCHClient_JobSummary_ClearedWhenNextPollFails(t *testing.T) {
 		_, _ = w.Write([]byte(summaryResponse("torch-job-diagnostics-summary", summaryValueObject)))
 	}))
 	t.Cleanup(server.Close)
-	logger := quietLogger()
+	logger := testhelpers.QuietLogger()
 	client := newSummaryTestClient(server.URL, logger)
 
 	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/job-1", false)

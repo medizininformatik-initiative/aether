@@ -11,6 +11,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 func createJobConfig(jobsDir string) models.ProjectConfig {
@@ -21,7 +22,7 @@ func createJobConfig(jobsDir string) models.ProjectConfig {
 }
 
 func TestCreateJob_ErrorWraps(t *testing.T) {
-	logger := quietLogger()
+	logger := testhelpers.QuietLogger()
 
 	t.Run("source with .json extension that is no CRTDL", func(t *testing.T) {
 		notCRTDL := filepath.Join(t.TempDir(), "x.json")

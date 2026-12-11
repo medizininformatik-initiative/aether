@@ -45,6 +45,12 @@ Pipeline step names: `torch`, `local_import`, `http_import`, `dimp`, `validation
   Auto-fix with `golangci-lint fmt ./...`.
 - Wrap errors with context: `fmt.Errorf("context: %w", err)`.
 - Tests use testify (`assert`, `require`).
+- A new unit test file goes into the directory of its package, with the package
+  name `<pkg>_test`. Use the package name `<pkg>` only when the test needs a name
+  that is not exported. Do not add new tests to `tests/unit`. Do not move the
+  existing tests. `tests/integration`, `tests/contract` and `tests/compat` stay
+  as they are. `make test-unit`, `make coverage`, `make mutation` and
+  `make mutation-diff` count tests beside their package.
 - Use typed constants for domain values (`StepName`, `StepStatus`, `ErrorType`).
 - Validate state transitions with `CanTransitionTo()` methods.
 - Comments describe current behavior, not history. Do not reference issue numbers,

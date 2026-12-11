@@ -53,6 +53,10 @@ go test -v ./tests/unit/...
 go test -v ./tests/unit/ -run TestImportStep
 ```
 
+A new unit test goes into the directory of its package, with the package name
+`<pkg>_test`. Use the package name `<pkg>` only when the test needs a name that is
+not exported. The existing tests in `tests/unit` stay where they are.
+
 ### Unit Test Example
 
 ```go

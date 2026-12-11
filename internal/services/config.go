@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"time"
 
@@ -21,7 +22,7 @@ func expandEnvVarsHookFunc() mapstructure.DecodeHookFuncType {
 		if from.Kind() != reflect.String {
 			return data, nil
 		}
-		return ExpandEnvVars(data.(string)), nil
+		return ExpandEnvVars(data.(string))
 	}
 }
 
@@ -38,21 +39,38 @@ func stringToDurationHookFunc() mapstructure.DecodeHookFuncType {
 	}
 }
 
-// ExpandEnvVars expands environment variable references of any case, in either
-// the ${VAR} or bare $VAR form, using os.Expand tokenizing. A reference whose
-// variable is set (including to an empty string) is replaced by its value. A
-// reference whose variable is unset is left intact as a literal $name, so config
-// values that legitimately contain "$" sequences (e.g. secrets like "pa$$w0rd")
-// are preserved rather than silently emptied. Note an unset ${name} collapses to
-// the bare form $name. A '$' not followed by a name (a trailing '$' or a '$'
-// before whitespace) is always a literal dollar sign.
-func ExpandEnvVars(s string) string {
-	return os.Expand(s, func(name string) string {
-		if v, ok := os.LookupEnv(name); ok {
-			return v
+var envVarName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// ExpandEnvVars replaces each ${NAME} reference in s with the value of the
+// environment variable NAME. A variable set to an empty string expands to an
+// empty string. An unset variable, an invalid name, or a reference without a
+// closing "}" is an error. A "$" not followed by "{" stays as it is. The scan
+// runs once from left to right: inserted values are never expanded again.
+func ExpandEnvVars(s string) (string, error) {
+	var out strings.Builder
+	for {
+		i := strings.Index(s, "${")
+		if i < 0 {
+			out.WriteString(s)
+			return out.String(), nil
 		}
-		return "$" + name
-	})
+		out.WriteString(s[:i])
+		rest := s[i+2:]
+		end := strings.IndexByte(rest, '}')
+		if end < 0 {
+			return "", fmt.Errorf("unterminated environment variable reference: \"${\" without \"}\"")
+		}
+		name := rest[:end]
+		if !envVarName.MatchString(name) {
+			return "", fmt.Errorf("invalid environment variable reference: the name between \"${\" and \"}\" is not a valid identifier")
+		}
+		value, ok := os.LookupEnv(name)
+		if !ok {
+			return "", fmt.Errorf("environment variable %q is not set", name)
+		}
+		out.WriteString(value)
+		s = rest[end+1:]
+	}
 }
 
 // bindEnvOverrides registers an AETHER_* environment binding for every leaf

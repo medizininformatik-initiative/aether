@@ -164,6 +164,43 @@ func ExampleSub() {
 		selectTests(tm, "lib/lib.go", []int{8}))
 }
 
+func TestRunMeasuresExternalTestPackageBesideItsPackage(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		"go.mod":     "module example.com/tiny\n\ngo 1.21\n",
+		"lib/lib.go": tinyLib,
+		"lib/lib_test.go": `package lib_test
+
+import (
+	"testing"
+
+	"example.com/tiny/lib"
+)
+
+func TestAddFromOutside(t *testing.T) {
+	if lib.Add(1, 2) != 3 {
+		t.Fatal("wrong sum")
+	}
+}
+`,
+	})
+	t.Chdir(dir)
+	mapPath := filepath.Join(t.TempDir(), "map.json")
+	cfg := config{RealGo: realGo(t), MapPath: mapPath}
+	var stdout, stderr bytes.Buffer
+
+	code := run(cfg, []string{
+		"test", "-coverpkg", "./lib/...", "-cover", "-coverprofile", filepath.Join(t.TempDir(), "coverage"), "./...",
+	}, &stdout, &stderr)
+
+	require.Equal(t, 0, code, stderr.String())
+
+	tm, err := readTestMap(mapPath)
+	require.NoError(t, err)
+	assert.Equal(t, []testID{{Package: "example.com/tiny/lib", Name: "TestAddFromOutside"}},
+		selectTests(tm, "lib/lib.go", []int{4}))
+}
+
 // orderDependentTests holds a test that passes after TestAdd and fails alone.
 const orderDependentTests = tinyTests + `
 var addRan bool

@@ -124,15 +124,15 @@ test:
 	@echo "Running all tests..."
 	$(GOTEST) -v ./...
 
-## test-unit: Run unit tests only
+## test-unit: Run unit tests only (tests/unit and tests beside their package)
 test-unit:
 	@echo "Running unit tests..."
-	$(GOTEST) -v ./tests/unit/...
+	$(GOTEST) -v ./internal/... ./cmd/... ./tests/unit/...
 
 ## test-unit-coverage: Run unit tests with coverage
 test-unit-coverage:
 	@echo "Running unit tests with coverage..."
-	$(GOTEST) -v -coverprofile=coverage-unit.out -covermode=atomic -coverpkg=./... ./tests/unit/...
+	$(GOTEST) -v -coverprofile=coverage-unit.out -covermode=atomic -coverpkg=./... ./internal/... ./cmd/... ./tests/unit/...
 
 ## test-integration: Run integration tests only
 test-integration:

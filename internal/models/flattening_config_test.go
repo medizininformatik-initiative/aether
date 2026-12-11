@@ -1,4 +1,4 @@
-package unit
+package models_test
 
 import (
 	"encoding/json"

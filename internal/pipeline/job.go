@@ -2,12 +2,16 @@ package pipeline
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
 )
+
+const cohortFileName = "cohort.txt"
 
 // CreateJob initializes a new pipeline job with the given jobID.
 //
@@ -61,15 +65,16 @@ func CreateJob(jobID string, inputSource string, crtdlPath string, config models
 		Steps:       models.InitializeSteps(config.Pipeline.EnabledSteps),
 		Config:      config,
 	}
+	setup := newJob{PipelineJob: job}
 	for _, opt := range opts {
-		opt(job)
+		opt(&setup)
 	}
 
 	if err := job.Validate(); err != nil {
 		return nil, fmt.Errorf("failed to create valid job: %w", err)
 	}
 
-	if err := persistNewJob(job, logger); err != nil {
+	if err := persistNewJob(job, setup.cohort, logger); err != nil {
 		return nil, err
 	}
 
@@ -77,11 +82,28 @@ func CreateJob(jobID string, inputSource string, crtdlPath string, config models
 }
 
 // JobOption sets a value of a new job before CreateJob saves it.
-type JobOption func(*models.PipelineJob)
+type JobOption func(*newJob)
+
+// newJob holds a new job and the values that CreateJob writes to its job
+// directory.
+type newJob struct {
+	*models.PipelineJob
+	cohort []byte
+}
 
 // WithStartFlags records the values of the start flags in the new job.
 func WithStartFlags(flags models.StartFlags) JobOption {
-	return func(job *models.PipelineJob) { job.StartFlags = &flags }
+	return func(job *newJob) { job.StartFlags = &flags }
+}
+
+// WithCohort gives the content of the cohort file of the new job. CreateJob
+// writes it to the job directory, thus each submit of the job sends the same
+// patient IDs. CreateJob does not validate the content: the caller must run
+// services.ParseCohort first. The caller gives the content and not the path,
+// because a second read of the file can give a different content, for example
+// from a pipe.
+func WithCohort(content []byte) JobOption {
+	return func(job *newJob) { job.cohort = content }
 }
 
 // detectJobInputType derives the input type from the provided source. An empty
@@ -110,13 +132,37 @@ func firstImportStep(steps []models.StepName) models.StepName {
 	return ""
 }
 
+// SubmitsCRTDLToTORCH reports whether a job with these steps and this input
+// sends its CRTDL to TORCH: the first import step is torch and the input is not
+// a TORCH result URL. A detection error counts as no TORCH result URL, because
+// later checks report it.
+func SubmitsCRTDLToTORCH(steps []models.StepName, inputSource string) bool {
+	if firstImportStep(steps) != models.StepTorchImport {
+		return false
+	}
+	if inputSource == "" {
+		return true
+	}
+	inputType, err := lib.DetectInputType(inputSource)
+	return err != nil || inputType != models.InputTypeTORCHURL
+}
+
 // persistNewJob creates the job directories and saves the job state. It
 // prepares the effective CRTDL once so every downstream step reads the same
 // enriched/copied file, then saves again so InputSource is up to date.
-func persistNewJob(job *models.PipelineJob, logger *lib.Logger) error {
+func persistNewJob(job *models.PipelineJob, cohort []byte, logger *lib.Logger) error {
 	jobsDir := job.Config.JobsDir
 	if _, err := services.EnsureJobDirs(jobsDir, job.JobID); err != nil {
 		return fmt.Errorf("failed to create job directories: %w", err)
+	}
+
+	if cohort != nil {
+		path := filepath.Join(services.GetJobDir(jobsDir, job.JobID), cohortFileName)
+		// The file holds patient IDs, thus only the user can read it.
+		if err := os.WriteFile(path, cohort, 0o600); err != nil {
+			return fmt.Errorf("failed to save cohort file to job directory: %w", err)
+		}
+		job.CohortPath = path
 	}
 
 	if err := services.SaveJobState(jobsDir, job); err != nil {

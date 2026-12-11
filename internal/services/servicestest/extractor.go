@@ -12,17 +12,24 @@ import (
 
 // MockExtractor is a test double for services.Extractor. Unset funcs return zero values.
 type MockExtractor struct {
-	SubmitFunc   func(crtdlPath string) (string, error)
+	SubmitFunc   func(crtdlPath string, patientIDs []string) (string, error)
 	PollFunc     func(extractionURL string, showProgress bool) ([]string, error)
 	DownloadFunc func(fileURLs []string, destinationDir string, showProgress, compress bool, compressionLevel string) ([]models.FHIRDataFile, error)
 	// SummaryFunc backs JobSummary; nil reports no summary.
 	SummaryFunc func() *services.TORCHJobSummary
+	// MarkCohortJobCalls counts the calls of MarkCohortJob.
+	MarkCohortJobCalls int
 }
 
 var (
 	_ services.Extractor       = (*MockExtractor)(nil)
 	_ services.SummaryReporter = (*MockExtractor)(nil)
+	_ services.CohortJobMarker = (*MockExtractor)(nil)
 )
+
+func (m *MockExtractor) MarkCohortJob() {
+	m.MarkCohortJobCalls++
+}
 
 func (m *MockExtractor) JobSummary() *services.TORCHJobSummary {
 	if m.SummaryFunc != nil {
@@ -31,9 +38,9 @@ func (m *MockExtractor) JobSummary() *services.TORCHJobSummary {
 	return nil
 }
 
-func (m *MockExtractor) SubmitExtraction(crtdlPath string) (string, error) {
+func (m *MockExtractor) SubmitExtraction(crtdlPath string, patientIDs []string) (string, error) {
 	if m.SubmitFunc != nil {
-		return m.SubmitFunc(crtdlPath)
+		return m.SubmitFunc(crtdlPath, patientIDs)
 	}
 	return "", nil
 }

@@ -17,6 +17,7 @@ Glossary of domain language for aether. Terms only — no implementation detail.
 - **Unattended extraction** — an extraction job that can still run and that no aether process polls, because its aether job is stopped. Unlike an **orphan**, the aether job still has the **job handle**, thus `pipeline continue` can **re-attach**. A completed TORCH job that answered a cancel with `409` is in a final state, thus it is not an unattended extraction, although its handle stays. `pipeline start` warns about each unattended extraction.
 - **Cancel** — the stop of an extraction job on TORCH (`$cancel`). The extraction job goes to **CANCELLED**. TORCH keeps the extraction job and its data. A cancel is not a **delete**.
 - **Delete** — the removal of an extraction job and its data from TORCH (`DELETE`). aether does not delete extraction jobs.
+- **Cohort file** — a list of patient IDs that the user gives at `pipeline start`. aether sends the IDs with the CRTDL, and TORCH extracts only these patients instead of selecting a cohort from the CRTDL. The **pipeline job** keeps a copy, thus each **re-submit** sends the same patients.
 - **Re-roll** — TORCH's own recovery on restart: in-progress extraction jobs are reset to a reprocessable state, so a persisted **job handle** stays valid and **re-attach** works across a TORCH restart.
 
 ## Extraction job status

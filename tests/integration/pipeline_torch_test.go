@@ -585,7 +585,7 @@ func TestPipeline_TORCHExtraction_PollingTimeout(t *testing.T) {
 	torchClient := services.NewTORCHClient(config.Services.TORCH, httpClient, logger)
 
 	// Submit extraction to get the URL
-	extractionURL, err := torchClient.SubmitExtraction(crtdlPath)
+	extractionURL, err := torchClient.SubmitExtraction(crtdlPath, nil)
 	require.NoError(t, err)
 	assert.Contains(t, extractionURL, "/fhir/extraction/timeout-job")
 
@@ -1153,7 +1153,7 @@ func TestPipeline_TORCHExtraction_JobResumption(t *testing.T) {
 	torchClient := services.NewTORCHClient(config.Services.TORCH, httpClient, logger)
 
 	// Submit extraction
-	extractionURL, err := torchClient.SubmitExtraction(crtdlPath)
+	extractionURL, err := torchClient.SubmitExtraction(crtdlPath, nil)
 	require.NoError(t, err)
 	assert.Contains(t, extractionURL, "/fhir/extraction/resume-job")
 

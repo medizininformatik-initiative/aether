@@ -20,6 +20,7 @@ var (
 	localImportDir      string // CLI flag for local import directory override
 	allowHTTPCRTDL      bool   // CLI flag acknowledging http_import + CRTDL semantic mismatch
 	anonymizationConfig string // CLI flag for the DIMP anonymization YAML override
+	cohortFile          string // CLI flag for the file with the patient IDs to extract
 )
 
 // pipelineCmd represents the pipeline command group
@@ -59,6 +60,14 @@ data may not match the CRTDL query.
 with each request. It overrides services.dimp.anonymization_config. Without a
 path, DIMP uses its own anonymization file.
 
+--cohort-file gives a text file with one patient ID in each line: an ID or
+Patient/<id>. aether sends the IDs to TORCH with the CRTDL, and TORCH extracts
+only these patients instead of selecting a cohort from the CRTDL. The first
+import step must be torch, and the input must not be a TORCH result URL.
+Blank lines are ignored. The start stops if the file has no ID, a line of a
+different form, or an ID two times. The job directory keeps a copy of the
+file, thus each new submit of the job sends the same patients.
+
 Examples:
   # Extract data using CRTDL query via TORCH
   aether pipeline start aether.yaml crtdl.json
@@ -79,6 +88,9 @@ Examples:
   # Direct TORCH URL (skip extraction, poll and download results)
   aether pipeline start aether.yaml crtdl.json \
       "https://torch.example.com/fhir/extraction/result-123"
+
+  # Extract only the patients of a cohort file via TORCH
+  aether pipeline start aether.yaml crtdl.json --cohort-file patients.txt
 
   # Send an anonymization YAML to DIMP with each request
   aether pipeline start aether.yaml crtdl.json \
@@ -178,6 +190,7 @@ func init() {
 	pipelineStartCmd.Flags().StringVar(&localImportDir, "dir", "", "Directory for local import (overrides config)")
 	pipelineStartCmd.Flags().BoolVar(&allowHTTPCRTDL, "allow-http-crtdl", false, "Acknowledge that combining http_import with a CRTDL may not match the endpoint's data")
 	pipelineStartCmd.Flags().StringVar(&anonymizationConfig, "anonymization-config", "", "Anonymization YAML sent to DIMP with each request (overrides config)")
+	pipelineStartCmd.Flags().StringVar(&cohortFile, "cohort-file", "", "Text file with patient IDs, one per line; TORCH extracts only these patients")
 
 	pipelineContinueCmd.Flags().BoolVar(&noProgress, "no-progress", false, "Disable progress indicators")
 }
@@ -200,6 +213,10 @@ func runPipelineStart(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	cohort, err := readStartCohort(config, inputSource)
+	if err != nil {
+		return err
+	}
 
 	logger := lib.NewLogger(commandLogLevel())
 	defer func() { _ = logger.Close() }()
@@ -212,7 +229,7 @@ func runPipelineStart(cmd *cobra.Command, args []string) error {
 	}
 	warnUnattendedExtractions(os.Stdout, config.JobsDir, args[0], logger)
 
-	job, err := createStartJob(config, crtdlPath, inputSource, logger)
+	job, err := createStartJob(config, crtdlPath, inputSource, cohort, logger)
 	if err != nil {
 		return err
 	}
@@ -263,6 +280,26 @@ func prepareStartConfig(cfgPath, crtdlPath, inputSource string) (*models.Project
 		return nil, err
 	}
 	return config, nil
+}
+
+// readStartCohort reads and checks the file of the --cohort-file flag, so that
+// a bad file stops the start before a job exists. It returns nil without the
+// flag. The flag has an effect only when the job submits the CRTDL to TORCH.
+func readStartCohort(config *models.ProjectConfig, inputSource string) ([]byte, error) {
+	if cohortFile == "" {
+		return nil, nil
+	}
+	if !pipeline.SubmitsCRTDLToTORCH(config.Pipeline.EnabledSteps, inputSource) {
+		return nil, fmt.Errorf("--cohort-file requires a job that submits the CRTDL to TORCH: the first enabled import step must be torch and the input must not be a TORCH result URL")
+	}
+	content, err := os.ReadFile(cohortFile)
+	if err != nil {
+		return nil, fmt.Errorf("invalid --cohort-file: %w", err)
+	}
+	if _, err := services.ParseCohort(content); err != nil {
+		return nil, fmt.Errorf("invalid --cohort-file %s: %w", cohortFile, err)
+	}
+	return content, nil
 }
 
 func checkCRTDLArgument(crtdlPath string) error {
@@ -347,7 +384,7 @@ func validateLocalImportSource(config *models.ProjectConfig, inputSource string)
 	return fmt.Errorf("local_import step enabled but no directory specified\n\nProvide directory via:\n  1. Positional: aether pipeline start <config> <crtdl> /path/to/data\n  2. --dir flag: aether pipeline start <config> <crtdl> --dir /path/to/data\n  3. Config file: services.local_import.dir in aether.yaml")
 }
 
-func createStartJob(config *models.ProjectConfig, crtdlPath, inputSource string, logger *lib.Logger) (*models.PipelineJob, error) {
+func createStartJob(config *models.ProjectConfig, crtdlPath, inputSource string, cohort []byte, logger *lib.Logger) (*models.PipelineJob, error) {
 	// Attach job.log before CreateJob so its diagnostics are captured too. The
 	// caller owns this side effect and closes the logger.
 	jobID := models.GenerateJobID()
@@ -361,7 +398,11 @@ func createStartJob(config *models.ProjectConfig, crtdlPath, inputSource string,
 
 	logger.Info("Creating new pipeline job", "crtdl", crtdlPath, "input", inputSource, "localImportDir", config.Services.LocalImport.Dir)
 	flags := models.StartFlags{LocalImportDir: localImportDir, AnonymizationConfig: anonymizationConfig}
-	job, err := pipeline.CreateJob(jobID, inputSource, crtdlPath, *config, logger, pipeline.WithStartFlags(flags))
+	opts := []pipeline.JobOption{pipeline.WithStartFlags(flags)}
+	if cohort != nil {
+		opts = append(opts, pipeline.WithCohort(cohort))
+	}
+	job, err := pipeline.CreateJob(jobID, inputSource, crtdlPath, *config, logger, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create job: %w", err)
 	}

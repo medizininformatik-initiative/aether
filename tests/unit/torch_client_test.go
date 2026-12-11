@@ -80,7 +80,7 @@ func TestTORCHClient_SubmitExtraction_Success(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	extractionURL, err := client.SubmitExtraction(crtdlPath)
+	extractionURL, err := client.SubmitExtraction(crtdlPath, nil)
 
 	// Assertions
 	assert.NoError(t, err)
@@ -118,7 +118,7 @@ func TestTORCHClient_SubmitExtraction_UsesAuthBlock(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	_, err := client.SubmitExtraction(crtdlPath)
+	_, err := client.SubmitExtraction(crtdlPath, nil)
 
 	assert.NoError(t, err)
 }
@@ -132,7 +132,7 @@ func TestTORCHClient_SubmitExtraction_FileNotFound(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	_, err := client.SubmitExtraction("/nonexistent/file.json")
+	_, err := client.SubmitExtraction("/nonexistent/file.json", nil)
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read CRTDL file")
@@ -160,7 +160,7 @@ func TestTORCHClient_SubmitExtraction_Unauthorized(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	_, err := client.SubmitExtraction(crtdlPath)
+	_, err := client.SubmitExtraction(crtdlPath, nil)
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "401")
@@ -910,7 +910,7 @@ func TestTORCHClient_EncodeCRTDLToBase64_EmptyFile(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	_, err = client.SubmitExtraction(crtdlPath)
+	_, err = client.SubmitExtraction(crtdlPath, nil)
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "empty")
@@ -931,7 +931,7 @@ func TestTORCHClient_EncodeCRTDLToBase64_InvalidJSON(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	_, err = client.SubmitExtraction(crtdlPath)
+	_, err = client.SubmitExtraction(crtdlPath, nil)
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "not valid JSON")
@@ -1122,7 +1122,7 @@ func TestTORCHClient_SubmitExtraction_MissingContentLocation(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	_, err := client.SubmitExtraction(crtdlPath)
+	_, err := client.SubmitExtraction(crtdlPath, nil)
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "Content-Location")
@@ -1533,7 +1533,7 @@ func TestTORCHClient_SubmitExtraction_HttpDoError(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	_, err := client.SubmitExtraction(crtdlPath)
+	_, err := client.SubmitExtraction(crtdlPath, nil)
 
 	assert.Error(t, err, "Should fail when server closes connection")
 	// Error should be a TORCHError with transient error type
@@ -2051,12 +2051,18 @@ func TestTORCHClient_SubmitExtraction_AuthError(t *testing.T) {
 	require.NoError(t, os.WriteFile(crtdlPath,
 		[]byte(`{"cohortDefinition":{"inclusionCriteria":[]},"dataExtraction":{"attributeGroups":[]}}`), 0644))
 
-	client := torchOAuthClient(tokenServer.URL)
+	var torchRequests atomic.Int32
+	torch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		torchRequests.Add(1)
+	}))
+	defer torch.Close()
+	client := torchOAuthClient(tokenServer.URL, func(c *models.TORCHConfig) { c.BaseURL = torch.URL })
 
-	_, err := client.SubmitExtraction(crtdlPath)
+	_, err := client.SubmitExtraction(crtdlPath, nil)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to add auth header")
+	assert.Zero(t, torchRequests.Load(), "a request without auth header must not reach TORCH")
 }
 
 func TestTORCHClient_SubmitExtractionWithContent_AuthError(t *testing.T) {

@@ -39,11 +39,15 @@ aether pipeline start <config> <crtdl> [input] [options]
 - `--no-progress` - Disable progress indicators
 - `--dir PATH` - Directory for local import (overrides config)
 - `--allow-http-crtdl` - Acknowledge that HTTP data may not match the CRTDL query (required when `http_import` is enabled)
+- `--cohort-file PATH` - Text file with one patient ID in each line. TORCH extracts only these patients and does not select a cohort from the CRTDL. Permitted only when the job submits the CRTDL to TORCH. See [Cohort file](../guides/steps/torch-import.md#cohort-file)
 
 **Examples:**
 ```bash
 # TORCH extraction with CRTDL
 aether pipeline start aether.yaml crtdl.json
+
+# TORCH extraction of the patients in a cohort file
+aether pipeline start aether.yaml crtdl.json --cohort-file patients.txt
 
 # Direct TORCH URL (skip extraction, poll and download results)
 aether pipeline start aether.yaml crtdl.json "https://torch.example.com/fhir/extraction/result-123"

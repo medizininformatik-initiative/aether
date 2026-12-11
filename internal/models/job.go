@@ -10,6 +10,7 @@ type PipelineJob struct {
 	InputSource         string         `json:"input_source"`                     // Local path, HTTP(S) URL, or CRTDL file
 	InputType           InputType      `json:"input_type"`                       // "local_directory" | "http_url" | "crtdl_file" | "torch_result_url"
 	CRTDLPath           string         `json:"crtdl_path,omitempty"`             // Optional CRTDL file, decoupled from InputSource (see issue #286)
+	CohortPath          string         `json:"cohort_path,omitempty"`            // Copy of the cohort file in the job directory; empty when TORCH selects the cohort from the CRTDL
 	TORCHExtractionURL  string         `json:"torch_extraction_url,omitempty"`   // Content-Location URL for TORCH polling/resume
 	TORCHJobID          string         `json:"torch_job_id,omitempty"`           // TORCH job ID (handle) for re-attaching to an in-flight extraction
 	EndedTORCHJobID     string         `json:"ended_torch_job_id,omitempty"`     // TORCH job that is in a final state: TORCH answered its cancel with 409

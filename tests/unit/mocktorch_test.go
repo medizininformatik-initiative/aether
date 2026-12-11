@@ -333,3 +333,47 @@ func TestMockTORCH_CancelUnknownJobIsNotFound(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
+
+// manifestParamBatch polls the job until it completes and returns the
+// paramBatch of the torch-job extension of the completion manifest.
+func manifestParamBatch(t *testing.T, srv *httptest.Server, jobID string) []string {
+	t.Helper()
+	resp, err := http.Get(srv.URL + "/fhir/__status/" + jobID)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var manifest struct {
+		Extension []struct {
+			URL         string `json:"url"`
+			ValueObject struct {
+				Parameters struct {
+					ParamBatch []string `json:"paramBatch"`
+				} `json:"parameters"`
+			} `json:"valueObject"`
+		} `json:"extension"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&manifest))
+	require.Len(t, manifest.Extension, 1)
+	assert.Equal(t, "https://torch.mii.de/fhir/StructureDefinition/torch-job", manifest.Extension[0].URL)
+	return manifest.Extension[0].ValueObject.Parameters.ParamBatch
+}
+
+func TestMockTORCH_ManifestHoldsBarePatientIDsOfSubmit(t *testing.T) {
+	srv := newMock(t, mocktorch.Config{CohortSize: 1, BatchSize: 1, PollsPerBatch: 1})
+	body := `{"resourceType":"Parameters","parameter":[{"name":"crtdl","valueBase64Binary":"e30="},` +
+		`{"name":"patient","valueString":"pat-1"},{"name":"patient","valueString":"Patient/pat-2"}]}`
+	resp, err := http.Post(srv.URL+"/fhir/$extract-data", "application/fhir+json", strings.NewReader(body))
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	loc := resp.Header.Get("Content-Location")
+	jobID := loc[strings.Index(loc, "/fhir/__status/")+len("/fhir/__status/"):]
+
+	assert.Equal(t, []string{"pat-1", "pat-2"}, manifestParamBatch(t, srv, jobID))
+}
+
+func TestMockTORCH_ManifestWithoutCohortHasEmptyParamBatch(t *testing.T) {
+	srv := newMock(t, mocktorch.Config{CohortSize: 1, BatchSize: 1, PollsPerBatch: 1})
+	jobID := submitJob(t, srv)
+
+	assert.Empty(t, manifestParamBatch(t, srv, jobID))
+}

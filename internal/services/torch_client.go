@@ -35,6 +35,14 @@ type TORCHClient struct {
 	// through the ProgressReporter type assertion.
 	progressHandler func(TORCHProgress)
 	jobSummary      *TORCHJobSummary
+	// cohortJob hides the completion manifest, because TORCH puts the
+	// patient IDs of the request into it.
+	cohortJob bool
+}
+
+// MarkCohortJob tells the client that the job sends a cohort to TORCH.
+func (c *TORCHClient) MarkCohortJob() {
+	c.cohortJob = true
 }
 
 // SetProgressHandler registers a function that receives extraction progress
@@ -57,6 +65,7 @@ type TORCHExtractionRequest struct {
 type TORCHParameter struct {
 	Name              string `json:"name"`
 	ValueBase64Binary string `json:"valueBase64Binary,omitempty"`
+	ValueString       string `json:"valueString,omitempty"`
 }
 
 // TORCHExtractionResult represents the FHIR Parameters response with extraction results
@@ -120,6 +129,14 @@ func (e *TORCHError) IsRetryable() bool {
 	return e.ErrorType == models.ErrorTypeTransient
 }
 
+// hiddenBodyText replaces a response body of TORCH that can contain the
+// patient IDs of a cohort.
+const hiddenBodyText = "aether does not show the response body because it can contain patient IDs"
+
+// cohortRejectionMessage replaces the response body when TORCH rejects a
+// request that carries patient IDs.
+const cohortRejectionMessage = "TORCH rejected the extraction request; aether does not show the response body because it can contain patient IDs"
+
 // ErrExtractionTimeout is returned when extraction polling exceeds configured timeout
 var ErrExtractionTimeout error = &retryableError{msg: "TORCH extraction timeout exceeded"}
 
@@ -153,10 +170,18 @@ func NewTORCHClient(config models.TORCHConfig, httpClient *HTTPClient, logger *l
 	}
 }
 
+// CohortJobMarker is an Extractor that hides the patient IDs that TORCH
+// returns for a job with a cohort. It is not on the Extractor interface, so a
+// caller reaches it through a type assertion. The import step stops a job with
+// a cohort if its client does not satisfy CohortJobMarker.
+type CohortJobMarker interface {
+	MarkCohortJob()
+}
+
 // Extractor is the seam the TORCH client satisfies so the import step can be
 // tested against a fake adapter.
 type Extractor interface {
-	SubmitExtraction(crtdlPath string) (string, error)
+	SubmitExtraction(crtdlPath string, patientIDs []string) (string, error)
 	PollExtractionStatus(extractionURL string, showProgress bool) ([]string, error)
 	DownloadExtractionFiles(fileURLs []string, destinationDir string, showProgress, compress bool, compressionLevel string) ([]models.FHIRDataFile, error)
 }
@@ -166,8 +191,8 @@ var _ Extractor = (*TORCHClient)(nil)
 // SubmitExtraction submits a CRTDL file for extraction to TORCH server
 // Returns the Content-Location URL for polling extraction status
 // Per TORCH API: POST /fhir/$extract-data with base64-encoded CRTDL
-func (c *TORCHClient) SubmitExtraction(crtdlPath string) (string, error) {
-	c.logger.Info("Submitting CRTDL extraction to TORCH", "file", crtdlPath, "server", c.config.BaseURL)
+func (c *TORCHClient) SubmitExtraction(crtdlPath string, patientIDs []string) (string, error) {
+	c.logger.Info("Submitting CRTDL extraction to TORCH", submitLogArgs(crtdlPath, c.config.BaseURL, patientIDs)...)
 
 	// Encode CRTDL to base64
 	base64Content, err := c.encodeCRTDLToBase64(crtdlPath)
@@ -176,35 +201,16 @@ func (c *TORCHClient) SubmitExtraction(crtdlPath string) (string, error) {
 	}
 
 	// Build FHIR Parameters request
-	requestBody := TORCHExtractionRequest{
-		ResourceType: "Parameters",
-		Parameter: []TORCHParameter{
-			{
-				Name:              "crtdl",
-				ValueBase64Binary: base64Content,
-			},
-		},
-	}
-
-	jsonBody, err := json.Marshal(requestBody)
+	jsonBody, err := json.Marshal(buildExtractionRequest(base64Content, patientIDs))
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal request: %w", err)
 	}
 
 	c.logger.Debug("TORCH extraction request", "body_size", len(jsonBody))
 
-	// Construct URL
-	url := c.config.BaseURL + "/fhir/$extract-data"
-
-	// Create HTTP request with authentication
-	req, err := http.NewRequest("POST", url, strings.NewReader(string(jsonBody)))
+	req, err := c.newSubmitRequest(jsonBody)
 	if err != nil {
-		return "", fmt.Errorf("failed to create request: %w", err)
-	}
-
-	req.Header.Set("Content-Type", "application/fhir+json")
-	if err := c.httpClient.ApplyAuth(req, c.config.EffectiveAuth()); err != nil {
-		return "", fmt.Errorf("failed to add auth header: %w", err)
+		return "", err
 	}
 
 	// Send request without retry: $extract-data is a non-idempotent job
@@ -223,20 +229,7 @@ func (c *TORCHClient) SubmitExtraction(crtdlPath string) (string, error) {
 
 	// Check for errors
 	if resp.StatusCode >= 400 {
-		bodyBytes, _ := io.ReadAll(resp.Body)
-		errorType := lib.ClassifyHTTPError(resp.StatusCode)
-
-		c.logger.Error("TORCH submission returned error",
-			"status_code", resp.StatusCode,
-			"status", resp.Status,
-			"error_body", string(bodyBytes))
-
-		return "", &TORCHError{
-			Operation:  "submit",
-			StatusCode: resp.StatusCode,
-			Message:    string(bodyBytes),
-			ErrorType:  errorType,
-		}
+		return "", c.submitRejection(resp, len(patientIDs) > 0)
 	}
 
 	// Extract Content-Location header
@@ -250,6 +243,66 @@ func (c *TORCHClient) SubmitExtraction(crtdlPath string) (string, error) {
 	c.logger.Info("TORCH extraction submitted successfully", "extraction_url", contentLocation)
 
 	return contentLocation, nil
+}
+
+func submitLogArgs(crtdlPath, baseURL string, patientIDs []string) []any {
+	logArgs := []any{"file", crtdlPath, "server", baseURL}
+	if len(patientIDs) > 0 {
+		logArgs = append(logArgs, "patient_ids", len(patientIDs))
+	}
+	return logArgs
+}
+
+func buildExtractionRequest(base64Content string, patientIDs []string) TORCHExtractionRequest {
+	requestBody := TORCHExtractionRequest{
+		ResourceType: "Parameters",
+		Parameter: []TORCHParameter{
+			{
+				Name:              "crtdl",
+				ValueBase64Binary: base64Content,
+			},
+		},
+	}
+	// A patient parameter makes TORCH skip the cohort selection of the CRTDL.
+	for _, id := range patientIDs {
+		requestBody.Parameter = append(requestBody.Parameter, TORCHParameter{Name: "patient", ValueString: id})
+	}
+	return requestBody
+}
+
+func (c *TORCHClient) newSubmitRequest(jsonBody []byte) (*http.Request, error) {
+	url := c.config.BaseURL + "/fhir/$extract-data"
+
+	req, err := http.NewRequest("POST", url, strings.NewReader(string(jsonBody)))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Content-Type", "application/fhir+json")
+	if err := c.httpClient.ApplyAuth(req, c.config.EffectiveAuth()); err != nil {
+		return nil, fmt.Errorf("failed to add auth header: %w", err)
+	}
+	return req, nil
+}
+
+// submitRejection builds the error for a rejected submission. With a cohort,
+// it omits the response body because the body can echo patient IDs.
+func (c *TORCHClient) submitRejection(resp *http.Response, hasCohort bool) *TORCHError {
+	logArgs := []any{"status_code", resp.StatusCode, "status", resp.Status}
+	message := cohortRejectionMessage
+	if !hasCohort {
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		message = string(bodyBytes)
+		logArgs = append(logArgs, "error_body", message)
+	}
+	c.logger.Error("TORCH submission returned error", logArgs...)
+
+	return &TORCHError{
+		Operation:  "submit",
+		StatusCode: resp.StatusCode,
+		Message:    message,
+		ErrorType:  lib.ClassifyHTTPError(resp.StatusCode),
+	}
 }
 
 // JobIDFromStatusURL returns the TORCH job ID — the last path segment of a
@@ -894,11 +947,20 @@ func (c *TORCHClient) parseExtractionResult(responseBody []byte) ([]string, erro
 	var jsonErr error
 	if err := json.Unmarshal(responseBody, &map[string]interface{}{}); err != nil {
 		jsonErr = err
-		return nil, fmt.Errorf("failed to parse extraction result (invalid JSON): %w. Response body: %s", jsonErr, string(responseBody))
+		return nil, fmt.Errorf("failed to parse extraction result (invalid JSON): %w. Response body: %s", jsonErr, c.manifestText(responseBody))
 	}
 
 	// Valid JSON but unexpected format
-	return nil, fmt.Errorf("unexpected response format (expected FHIR Parameters or TORCH simple format). Response body: %s", string(responseBody))
+	return nil, fmt.Errorf("unexpected response format (expected FHIR Parameters or TORCH simple format). Response body: %s", c.manifestText(responseBody))
+}
+
+// manifestText returns the completion manifest for a log or an error. For a
+// job with a cohort, it returns a fixed text instead.
+func (c *TORCHClient) manifestText(body []byte) string {
+	if c.cohortJob {
+		return hiddenBodyText
+	}
+	return string(body)
 }
 
 // extractURLsFromSimpleFormat extracts file URLs from TORCH's simplified response format

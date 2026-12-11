@@ -22,11 +22,11 @@ const startCRTDLFixture = "../internal/lib/crtdl/testdata/diagnosis_linked_with_
 // to their values after the test.
 func startFlags(t *testing.T, dir, anonymization string, allowHTTP bool) {
 	t.Helper()
-	oldDir, oldAnon, oldAllow, oldVerbose, oldNoProgress := localImportDir, anonymizationConfig, allowHTTPCRTDL, verbose, noProgress
+	oldDir, oldAnon, oldAllow, oldVerbose, oldNoProgress, oldCohort := localImportDir, anonymizationConfig, allowHTTPCRTDL, verbose, noProgress, cohortFile
 	t.Cleanup(func() {
-		localImportDir, anonymizationConfig, allowHTTPCRTDL, verbose, noProgress = oldDir, oldAnon, oldAllow, oldVerbose, oldNoProgress
+		localImportDir, anonymizationConfig, allowHTTPCRTDL, verbose, noProgress, cohortFile = oldDir, oldAnon, oldAllow, oldVerbose, oldNoProgress, oldCohort
 	})
-	localImportDir, anonymizationConfig, allowHTTPCRTDL, verbose, noProgress = dir, anonymization, allowHTTP, true, true
+	localImportDir, anonymizationConfig, allowHTTPCRTDL, verbose, noProgress, cohortFile = dir, anonymization, allowHTTP, true, true, ""
 }
 
 // writeStartConfig writes an aether.yaml with the given pipeline and services

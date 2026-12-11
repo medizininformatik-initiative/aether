@@ -6,6 +6,7 @@
 package mocktorch
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,7 +29,14 @@ type Config struct {
 type jobState struct {
 	polls     int
 	cancelled bool
+	// patients are the patient IDs of the submit, without the prefix
+	// "Patient/", as TORCH holds them in paramBatch.
+	patients []string
 }
+
+// torchJobExtensionURL is the extension of the completion manifest that holds
+// the job of TORCH, with the patient IDs of the submit.
+const torchJobExtensionURL = "https://torch.mii.de/fhir/StructureDefinition/torch-job"
 
 // Server simulates TORCH for one or more extraction jobs.
 type Server struct {
@@ -76,10 +84,11 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	patients := submittedPatients(r.Body)
 	s.mu.Lock()
 	s.next++
 	jobID := fmt.Sprintf("mock-job-%d", s.next)
-	s.jobs[jobID] = &jobState{}
+	s.jobs[jobID] = &jobState{patients: patients}
 	s.mu.Unlock()
 
 	w.Header().Set("Content-Location", "http://"+r.Host+"/fhir/__status/"+jobID)
@@ -103,6 +112,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	job.polls++
 	done := job.polls/s.cfg.PollsPerBatch >= s.batchesTotal()
+	paramBatch, _ := json.Marshal(job.patients)
 	s.mu.Unlock()
 
 	if !done {
@@ -113,7 +123,27 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = fmt.Fprintf(w, `{"requiresAccessToken":false,"output":[{"type":"Patient","url":"http://%s/output/%s/patients.ndjson"}]}`, r.Host, jobID)
+	_, _ = fmt.Fprintf(w, `{"requiresAccessToken":false,"output":[{"type":"Patient","url":"http://%s/output/%s/patients.ndjson"}],`+
+		`"extension":[{"url":"%s","valueObject":{"id":"%s","parameters":{"paramBatch":%s}}}]}`,
+		r.Host, jobID, torchJobExtensionURL, jobID, paramBatch)
+}
+
+// submittedPatients returns the values of the patient parameters of a submit.
+func submittedPatients(body io.Reader) []string {
+	var request struct {
+		Parameter []struct {
+			Name        string `json:"name"`
+			ValueString string `json:"valueString"`
+		} `json:"parameter"`
+	}
+	_ = json.NewDecoder(body).Decode(&request)
+	patients := []string{}
+	for _, p := range request.Parameter {
+		if p.Name == "patient" {
+			patients = append(patients, strings.TrimPrefix(p.ValueString, "Patient/"))
+		}
+	}
+	return patients
 }
 
 func (s *Server) handleTask(w http.ResponseWriter, r *http.Request) {

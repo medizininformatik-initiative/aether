@@ -94,7 +94,7 @@ func newTORCHStopConfig(t *testing.T, torchURL string) (models.ProjectConfig, st
 	return models.ProjectConfig{
 		Services: models.ServiceConfig{TORCH: models.TORCHConfig{
 			BaseURL:            torchURL,
-			ExtractionTimeout:  time.Minute,
+			ExtractionTimeout:  20 * time.Second,
 			PollingInterval:    10 * time.Millisecond,
 			MaxPollingInterval: 10 * time.Millisecond,
 		}},
@@ -218,7 +218,7 @@ func stopDuringSubmit(t *testing.T, cancelStatus int) (*models.PipelineJob, stri
 		_, err := runImportStep(job, logger, httpClient, false)
 		importErr <- err
 	}()
-	<-submitStarted
+	waitForSubmit(t, submitStarted, importErr)
 
 	stopErr := make(chan error, 1)
 	go func() {
@@ -282,7 +282,7 @@ func TestStopAndResume_FailedSubmitDuringStopSendsNoCancel(t *testing.T) {
 		_, err := runImportStep(job, logger, httpClient, false)
 		importErr <- err
 	}()
-	<-submitStarted
+	waitForSubmit(t, submitStarted, importErr)
 	stopErr := make(chan error, 1)
 	go func() {
 		stopErr <- errOfStop(pipeline.StopJobAndCancelExtraction(context.Background(), jobsDir, job.JobID, logger))
@@ -320,6 +320,19 @@ func TestStopAndResume_SubmitAfterStopSendsNoRequest(t *testing.T) {
 
 	require.ErrorIs(t, err, pipeline.ErrJobStopped)
 	assert.Zero(t, requests.Load())
+}
+
+// waitForSubmit waits until the submit reaches TORCH. If the import step ends
+// first, no submit comes, thus the test fails at once.
+func waitForSubmit(t *testing.T, submitStarted <-chan struct{}, importErr <-chan error) {
+	t.Helper()
+	select {
+	case <-submitStarted:
+	case err := <-importErr:
+		t.Fatalf("the import step ended before its submit reached TORCH: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the submit did not reach TORCH")
+	}
 }
 
 // errOfStop returns only the error of StopJobAndCancelExtraction.

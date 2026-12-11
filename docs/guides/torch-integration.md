@@ -66,7 +66,7 @@ During status polling, transient HTTP errors (timeouts, connection resets) and t
 
 ### Resuming an Interrupted Extraction
 
-When aether submits an extraction it persists the TORCH **job handle** (job ID + status URL) to disk *before* the long poll. If aether is interrupted (process killed, connection lost, timeout), `aether pipeline continue <job-id>` **re-attaches** to the same in-flight TORCH job and resumes polling — it does not re-submit the CRTDL, so the source FHIR server is not extracted twice. If the handle is no longer valid on TORCH (`404`/`410`, that is, the job was cancelled or deleted), aether logs a warning, clears the stale handle, and submits a fresh extraction. After `aether job stop`, the state file has no handle, thus `continue` submits a fresh extraction at once.
+When aether submits an extraction it persists the TORCH **job handle** (job ID + status URL) to disk *before* the long poll. If aether is interrupted (process killed, connection lost, timeout), `aether pipeline continue <job-id>` **re-attaches** to the same in-flight TORCH job and resumes polling — it does not re-submit the CRTDL, so the source FHIR server is not extracted twice. If the handle is no longer valid on TORCH (`404`/`410`, that is, the job was cancelled or deleted), aether logs a warning, clears the stale handle, and submits a fresh extraction. After `aether job stop`, the state file has no handle, thus `continue` submits a fresh extraction at once. If the job has a [cohort file](steps/torch-import.md#cohort-file), each new submit sends the same patient IDs. aether reads them from the copy in the job directory.
 
 ### Cancelling an Extraction
 

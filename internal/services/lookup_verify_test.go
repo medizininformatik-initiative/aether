@@ -1,4 +1,4 @@
-package unit
+package services_test
 
 import (
 	"fmt"

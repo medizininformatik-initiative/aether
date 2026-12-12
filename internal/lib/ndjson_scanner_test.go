@@ -1,4 +1,4 @@
-package unit
+package lib_test
 
 import (
 	"bytes"

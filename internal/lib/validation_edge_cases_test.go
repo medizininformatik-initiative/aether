@@ -1,4 +1,4 @@
-package lib
+package lib_test
 
 import (
 	"os"
@@ -12,8 +12,8 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 )
 
-// TestValidateSplitConfig tests Bundle split threshold validation
-func TestValidateSplitConfig(t *testing.T) {
+// TestValidateSplitConfigThresholdBounds tests Bundle split threshold validation
+func TestValidateSplitConfigThresholdBounds(t *testing.T) {
 	testCases := []struct {
 		name          string
 		thresholdMB   int

@@ -1,6 +1,6 @@
 //go:build unix
 
-package unit
+package send_test
 
 import (
 	"path/filepath"

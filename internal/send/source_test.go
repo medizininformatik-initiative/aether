@@ -1,4 +1,4 @@
-package unit
+package send_test
 
 import (
 	"os"

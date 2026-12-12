@@ -1,4 +1,4 @@
-package unit
+package pipeline_test
 
 import (
 	"context"

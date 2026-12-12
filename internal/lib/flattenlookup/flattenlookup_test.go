@@ -1,4 +1,4 @@
-package unit
+package flattenlookup_test
 
 import (
 	"testing"

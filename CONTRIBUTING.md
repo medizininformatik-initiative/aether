@@ -33,7 +33,7 @@ make build
 make test
 
 # Run a specific test
-go test -run TestName ./tests/unit/...
+go test -run TestName ./internal/... ./cmd/...
 
 # Lint code
 make lint

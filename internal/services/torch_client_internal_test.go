@@ -48,7 +48,7 @@ func TestNewDownloadClient_BoundsConnectAndHandshake(t *testing.T) {
 
 // Pure unit table for makeAbsoluteURL — all URL shapes and fallback branches,
 // no HTTP server. The integration path stays covered by the
-// SchemelessHostPortURL test in tests/unit; this exercises the resolution
+// SchemelessHostPortURL test in tests/integration; this exercises the resolution
 // logic directly.
 func TestMakeAbsoluteURL(t *testing.T) {
 	logger := lib.NewLogger(lib.LogLevelDebug)

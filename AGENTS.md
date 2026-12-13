@@ -11,7 +11,7 @@ under `jobs/<job-id>/`.
 - Build: `make build` (or `go build -o bin/aether cmd/aether/main.go`)
 - All tests: `make test`
 - Unit tests: `make test-unit` — integration: `make test-integration` — contract: `make test-contract`
-- Single test: `go test -run TestName ./tests/unit/...`
+- Single test: `go test -run TestName ./internal/... ./cmd/...`
 - Coverage: `make coverage` (writes coverage.html)
 - Mutation testing: `make mutation` — see "Mutation testing" below
 - Format: `make fmt`; import ordering: `golangci-lint fmt ./...`
@@ -107,7 +107,7 @@ When you add a configuration option:
    and `mapstructure` tags (e.g. `` `yaml:"field_name" json:"field_name" mapstructure:"field_name"` ``).
 2. Set its default in `models.DefaultConfig()`. `LoadConfig` starts from the
    defaults and overlays only keys present in the YAML file.
-3. Add a loading test in `tests/unit/config_loading_test.go`.
+3. Add a loading test in `internal/services/config_loading_test.go`.
 
 Every config key is also overridable via environment variables with the `AETHER_`
 prefix (e.g. `services.torch.base_url` → `AETHER_SERVICES_TORCH_BASE_URL`).

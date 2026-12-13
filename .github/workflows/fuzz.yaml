@@ -34,13 +34,13 @@ jobs:
       - name: Run all fuzz targets
         run: |
           set -u
-          targets=$(grep -rho 'func Fuzz[A-Za-z0-9_]*' ./tests | sed 's/^func //' | sort -u)
+          targets=$(scripts/fuzz.sh list | cut -f2 | sort -u)
           echo "Targets:"
           echo "$targets"
           failed=0
           for target in $targets; do
             echo "::group::$target"
-            if ! go test ./tests/unit/ -run="^$target\$" -fuzz="^$target\$" -fuzztime=60s; then
+            if ! scripts/fuzz.sh run "$target" 60s; then
               failed=1
             fi
             echo "::endgroup::"
@@ -52,7 +52,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-failing-inputs
-          # go test writes an input that causes a failure to testdata. Commit
+          # go test writes an input that causes a failure to the testdata
+          # directory of the package of the target. Commit
           # the uploaded file as a regression test together with the fix.
-          path: tests/unit/testdata/fuzz/
+          path: '**/testdata/fuzz/'
           if-no-files-found: warn

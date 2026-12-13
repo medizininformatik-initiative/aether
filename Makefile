@@ -154,11 +154,11 @@ test-fuzz:
 	@if [ -z "$(FUZZ)" ]; then \
 		echo "Set FUZZ to one target, for example: make test-fuzz FUZZ=FuzzParseDuration"; \
 		echo "Available targets:"; \
-		grep -rho 'func Fuzz[A-Za-z0-9_]*' ./tests | sed 's/func /  /' | sort -u; \
+		scripts/fuzz.sh list | cut -f2 | sed 's/^/  /' | sort -u; \
 		exit 1; \
 	fi
 	@echo "Fuzzing $(FUZZ) for $(or $(FUZZTIME),60s)..."
-	$(GOTEST) ./tests/unit/ -run='^$(FUZZ)$$' -fuzz='^$(FUZZ)$$' -fuzztime=$(or $(FUZZTIME),60s)
+	scripts/fuzz.sh run $(FUZZ) $(or $(FUZZTIME),60s)
 
 ## coverage: Run tests with coverage report
 coverage:

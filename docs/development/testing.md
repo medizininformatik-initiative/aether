@@ -23,11 +23,8 @@ Aether uses:
 ## Test Organization
 
 ```
+internal/<package>/       # Unit tests sit beside their package
 tests/
-├── unit/                 # Unit tests (pure functions)
-│   ├── import_test.go
-│   ├── pipeline_test.go
-│   └── dimp_test.go
 ├── integration/          # Integration tests (with services)
 │   ├── torch_integration_test.go
 │   └── dimp_integration_test.go
@@ -47,10 +44,10 @@ Unit tests validate pure functions in isolation without external dependencies.
 make test-unit
 
 # Run specific test suite
-go test -v ./tests/unit/...
+go test -v ./internal/... ./cmd/...
 
 # Run specific test
-go test -v ./tests/unit/ -run TestImportStep
+go test -v ./internal/... -run TestImportStep
 ```
 
 ### Unit Test Example
@@ -235,14 +232,14 @@ Generates coverage report in `coverage/` directory.
 
 1. **Write failing test** (RED):
    ```bash
-   vim tests/unit/feature_test.go
-   go test -v ./tests/unit/ -run TestNewFeature
+   vim internal/<package>/feature_test.go
+   go test -v ./internal/... -run TestNewFeature
    ```
 
 2. **Implement minimum code** (GREEN):
    ```bash
    vim internal/pipeline/feature.go
-   go test -v ./tests/unit/ -run TestNewFeature
+   go test -v ./internal/... -run TestNewFeature
    ```
 
 3. **Refactor** (REFACTOR):
@@ -255,18 +252,18 @@ Generates coverage report in `coverage/` directory.
 
 ```bash
 # 1. Write tests first
-vim tests/unit/validation_test.go
+vim internal/pipeline/validation_test.go
 # Add TestValidationStep, TestValidationStep_InvalidData, etc.
 
 # 2. Run tests (should fail - RED)
-go test -v ./tests/unit/ -run TestValidation
+go test -v ./internal/... -run TestValidation
 
 # 3. Implement the step
 vim internal/pipeline/validation.go
 # Implement ValidateStep function
 
 # 4. Run tests (should pass - GREEN)
-go test -v ./tests/unit/ -run TestValidation
+go test -v ./internal/... -run TestValidation
 
 # 5. Refactor and ensure all tests pass
 make test
@@ -283,7 +280,7 @@ go test -v ./...
 ### Run Specific Test with Debugging
 
 ```bash
-go test -v ./tests/unit/ -run TestImportStep
+go test -v ./internal/... -run TestImportStep
 ```
 
 ### Profile Test Performance

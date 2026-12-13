@@ -267,14 +267,14 @@ Adding new pipeline steps:
 
 1. **Define the step** in `internal/models/step.go`
 2. **Implement the logic** in `internal/pipeline/{step_name}.go`
-3. **Add tests** in `tests/unit/{step_name}_test.go`
+3. **Add tests** in `internal/pipeline/{step_name}_test.go`
 4. **Update CLI** to recognize new step
 5. **Update configuration** documentation
 
 Example: The validation step was added by following this pattern:
 - `internal/pipeline/validation.go` — step logic (chunking, concurrent validation)
 - `internal/services/validation_client.go` — HTTP client for the validation service
-- `tests/unit/pipeline_validation_test.go` — unit tests
+- `tests/integration/pipeline_validation_test.go` — tests across packages
 - Documentation in `docs/guides/steps/validation.md`
 
 ## Next Steps

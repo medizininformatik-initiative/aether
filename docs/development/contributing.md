@@ -272,10 +272,10 @@ Your PR will be reviewed for:
 
 ```bash
 # Run tests for a specific suite
-go test -v ./tests/unit/...
+go test -v ./internal/... ./cmd/...
 
 # Run specific test function
-go test -v ./tests/unit/ -run TestImportStep
+go test -v ./internal/... -run TestImportStep
 
 # Run with verbose output
 go test -v -count=1 ./...
@@ -318,7 +318,7 @@ make stop
 **Note**: The import step types (torch, local_import, http_import) are already implemented. This section is for adding new processing steps after import.
 
 1. **Create model** in `internal/models/step.go`
-2. **Write tests** in `tests/unit/{step_name}_test.go`
+2. **Write tests** in `internal/pipeline/{step_name}_test.go`
 3. **Implement step** in `internal/pipeline/{step_name}.go`
 4. **Update CLI** in `cmd/pipeline.go` if needed
 5. **Update docs** in `docs/guides/pipeline-steps.md`
@@ -327,16 +327,16 @@ Example:
 
 ```bash
 # 1. Write test first (TDD!)
-vim tests/unit/validation_test.go
+vim internal/pipeline/validation_test.go
 
 # 2. Run test (should fail)
-go test -v ./tests/unit/ -run TestValidation
+go test -v ./internal/... -run TestValidation
 
 # 3. Implement
 vim internal/pipeline/validation.go
 
 # 4. Run test (should pass)
-go test -v ./tests/unit/ -run TestValidation
+go test -v ./internal/... -run TestValidation
 
 # 5. Verify all tests still pass
 make test

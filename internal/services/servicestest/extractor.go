@@ -2,7 +2,7 @@
 // seams defined in package services (Extractor, Flattener, ...). They live here,
 // outside package services, so the doubles are not compiled into the production
 // binary, yet — unlike _test.go helpers — remain importable from external test
-// packages such as tests/unit.
+// packages such as tests/integration.
 package servicestest
 
 import (

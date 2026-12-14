@@ -105,7 +105,8 @@ func (c *TORCHClient) handlePollResponse(resp *http.Response) pollOutcome {
 			errorType = models.ErrorTypeNonTransient
 		}
 		retryable := errorType == models.ErrorTypeTransient
-		logFields := []any{"status_code", resp.StatusCode, "status", resp.Status, "error_body", string(bodyBytes)}
+		answer := safeErrorAnswer(bodyBytes)
+		logFields := []any{"status_code", resp.StatusCode, "status", resp.Status, "error_body", answer}
 		if retryable {
 			c.logger.Warn("TORCH poll returned transient error, will retry", logFields...)
 		} else {
@@ -117,7 +118,7 @@ func (c *TORCHClient) handlePollResponse(resp *http.Response) pollOutcome {
 			err: &TORCHError{
 				Operation:  "poll",
 				StatusCode: resp.StatusCode,
-				Message:    string(bodyBytes),
+				Message:    answer,
 				ErrorType:  errorType,
 			},
 		}

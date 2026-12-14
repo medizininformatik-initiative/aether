@@ -165,7 +165,7 @@ func (c *TORCHClient) CancelExtraction(ctx context.Context, jobID string) error 
 		return &TORCHError{
 			Operation:  "cancel",
 			StatusCode: resp.StatusCode,
-			Message:    string(bodyBytes),
+			Message:    safeErrorAnswer(bodyBytes),
 			ErrorType:  lib.ClassifyHTTPError(resp.StatusCode),
 		}
 	}

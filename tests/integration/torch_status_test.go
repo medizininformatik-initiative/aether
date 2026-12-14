@@ -156,3 +156,20 @@ func TestJobIDFromStatusURL(t *testing.T) {
 		})
 	}
 }
+
+func TestPollExtractionStatus_500KeepsPatientIDsOutOfTheError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"resourceType":"OperationOutcome","issue":[{"severity":"error","code":"processing","diagnostics":"Patient/123 not found"}]}`))
+	}))
+	defer server.Close()
+
+	client := newPollTestClient(t, fastPollConfig(server.URL))
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/job-x", false)
+
+	var torchErr *services.TORCHError
+	require.ErrorAs(t, err, &torchErr)
+	assert.Equal(t, http.StatusInternalServerError, torchErr.StatusCode)
+	assert.Contains(t, torchErr.Message, "error/processing")
+	assert.NotContains(t, torchErr.Message, "Patient/123")
+}

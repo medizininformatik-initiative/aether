@@ -251,7 +251,7 @@ services:
 
   # FHIR Validation Service (optional)
   # Validates FHIR resources against profiles before further processing
-  # Leave url empty to skip validation step
+  # Set the url when the validation step is in enabled_steps; config loading fails without it
   validation:
     # Validation service URL
     url: "http://localhost:8081/fhir"

@@ -66,6 +66,8 @@ func TestConfigLoading_MultipleEnabledSteps(t *testing.T) {
 services:
   dimp:
     url: "http://localhost:32861/fhir"
+  validation:
+    url: "http://localhost:8080/fhir"
   flattening:
     service_url: "http://localhost:8000"
     lookup_path: "/tmp/lookup.json"
@@ -424,6 +426,8 @@ func TestConfigLoading_StepOrder(t *testing.T) {
 services:
   dimp:
     url: "http://localhost:32861/fhir"
+  validation:
+    url: "http://localhost:8080/fhir"
   flattening:
     service_url: "http://localhost:8000"
     lookup_path: "/tmp/lookup.json"
@@ -1311,8 +1315,16 @@ func TestHasServiceURL(t *testing.T) {
 			hasURL: true,
 		},
 		{
-			name:   "Validation step (no external service needed)",
+			name:   "Validation without URL",
 			config: models.ServiceConfig{},
+			step:   models.StepValidation,
+			hasURL: false,
+		},
+		{
+			name: "Validation with URL",
+			config: models.ServiceConfig{
+				Validation: models.ValidationConfig{URL: "http://validation.example.com"},
+			},
 			step:   models.StepValidation,
 			hasURL: true,
 		},
@@ -2995,5 +3007,36 @@ jobs_dir: "` + jobsDir + `"
 	t.Run("loads dump_failed_requests from config", func(t *testing.T) {
 		config := loadSendConfig(t, "    dump_failed_requests: true")
 		assert.True(t, config.Services.Send.DumpFailedRequests)
+	})
+}
+
+func TestConfigLoading_ValidationStepRequiresURL(t *testing.T) {
+	tmpDir := t.TempDir()
+	jobsDir := filepath.Join(tmpDir, "jobs")
+	require.NoError(t, os.MkdirAll(jobsDir, 0755))
+
+	write := func(services string) string {
+		configFile := filepath.Join(tmpDir, "config.yaml")
+		content := services + `
+pipeline:
+  enabled_steps:
+    - local_import
+    - validation
+jobs_dir: "` + jobsDir + `"
+`
+		require.NoError(t, os.WriteFile(configFile, []byte(content), 0644))
+		return configFile
+	}
+
+	t.Run("refuses a missing validation URL", func(t *testing.T) {
+		_, err := services.LoadConfig(write(""))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "service URL required for enabled step 'validation'")
+	})
+
+	t.Run("accepts a validation URL", func(t *testing.T) {
+		config, err := services.LoadConfig(write("services:\n  validation:\n    url: \"http://localhost:8080/fhir\"\n"))
+		require.NoError(t, err)
+		assert.Equal(t, "http://localhost:8080/fhir", config.Services.Validation.URL)
 	})
 }

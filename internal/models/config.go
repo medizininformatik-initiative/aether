@@ -687,12 +687,14 @@ func (c *ServiceConfig) HasServiceURL(step StepName) bool {
 	switch step {
 	case StepDIMP:
 		return c.DIMP.URL != ""
+	case StepValidation:
+		return c.Validation.URL != ""
 	case StepFlattening:
 		return c.Flattening.ServiceURL != ""
 	case StepSend:
 		return c.Send.IsConfigured()
 	default:
-		return true // Import and validation don't require external services
+		return true // Import steps don't require external services
 	}
 }
 

@@ -1132,3 +1132,46 @@ func TestFHIRClient_UploadNDJSON_CollectionBundleWithEmptyEntries(t *testing.T) 
 	// Only the Patient resource should be in the transaction (empty bundle has no entries to extract)
 	assert.Len(t, entries, 1)
 }
+
+func uploadAndCaptureBody(t *testing.T, ndjson string) string {
+	t.Helper()
+
+	var received string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		received = string(body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	logger := lib.NewLogger(lib.LogLevelError)
+	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, logger)
+	client := services.NewFHIRClient(models.SendConfig{
+		SendAs:    models.SendModeDirectResourceLoad,
+		URL:       server.URL,
+		BatchSize: 100,
+	}, httpClient, logger)
+
+	_, err := client.UploadNDJSON("test.ndjson", strings.NewReader(ndjson))
+	require.NoError(t, err)
+	return received
+}
+
+func TestFHIRClient_UploadNDJSON_KeepsDecimalPrecision(t *testing.T) {
+	body := uploadAndCaptureBody(t, `{"resourceType":"Observation","id":"1","valueQuantity":{"value":1.10}}`+"\n")
+
+	assert.Contains(t, body, `"value":1.10`)
+}
+
+func TestFHIRClient_UploadNDJSON_KeepsLargeInteger(t *testing.T) {
+	body := uploadAndCaptureBody(t, `{"resourceType":"Observation","id":"1","valueInteger":12345678901234567890}`+"\n")
+
+	assert.Contains(t, body, `"valueInteger":12345678901234567890`)
+}
+
+func TestFHIRClient_UploadNDJSON_KeepsNumbersInUnwrappedBundle(t *testing.T) {
+	body := uploadAndCaptureBody(t, `{"resourceType":"Bundle","type":"collection","entry":[{"resource":{"resourceType":"Observation","id":"1","valueQuantity":{"value":1.10},"valueInteger":12345678901234567890}}]}`+"\n")
+
+	assert.Contains(t, body, `"value":1.10`)
+	assert.Contains(t, body, `"valueInteger":12345678901234567890`)
+}

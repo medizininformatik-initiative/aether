@@ -223,17 +223,16 @@ func (c *FHIRClient) addAuthHeader(req *http.Request) error {
 
 // createTransactionBundle creates a FHIR transaction Bundle from raw resources.
 // It unwraps collection/searchset/transaction Bundles, extracting their entries as individual resources.
-// Returns nil if there are no entries to include (e.g., empty bundles).
+// Each resource keeps its original bytes, so the written precision of numbers does not change.
+// Returns nil if there are no entries to include (e.g., empty bundles were unwrapped).
 func (c *FHIRClient) createTransactionBundle(resources []json.RawMessage) map[string]any {
 	entries := make([]map[string]any, 0)
 
 	for _, resourceRaw := range resources {
-		// Parse resource to get resourceType and id
-		var resource map[string]any
-		if err := json.Unmarshal(resourceRaw, &resource); err != nil {
-			// If we can't parse, still include it but without proper request
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(resourceRaw, &fields); err != nil {
 			entries = append(entries, map[string]any{
-				"resource": json.RawMessage(resourceRaw),
+				"resource": resourceRaw,
 				"request": map[string]any{
 					"method": "POST",
 					"url":    "Resource",
@@ -242,24 +241,20 @@ func (c *FHIRClient) createTransactionBundle(resources []json.RawMessage) map[st
 			continue
 		}
 
-		// Unwrap collection/searchset/transaction Bundles - extract entries as individual resources
-		// Transaction bundles from TORCH should be unwrapped since we create our own transaction
-		if lib.IsBundle(resource) {
-			bundleType, _ := resource["type"].(string)
-			if bundleType == "collection" || bundleType == "searchset" || bundleType == "transaction" {
-				for _, entryResource := range lib.BundleResources(resource) {
+		// Transaction bundles from TORCH are unwrapped because we create our own transaction.
+		if stringField(fields, "resourceType") == "Bundle" {
+			switch stringField(fields, "type") {
+			case "collection", "searchset", "transaction":
+				for _, entryResource := range bundleEntryResources(fields) {
 					entries = append(entries, c.createEntryFromResource(entryResource))
 				}
-				// Don't add the Bundle itself - we've extracted its resources
 				continue
 			}
 		}
 
-		// Non-Bundle or non-unwrappable Bundle type (e.g., document, message)
-		entries = append(entries, c.createEntryFromResource(resource))
+		entries = append(entries, c.createEntryFromResource(resourceRaw))
 	}
 
-	// Return nil if no entries to send (e.g., empty bundles were unwrapped)
 	if len(entries) == 0 {
 		return nil
 	}
@@ -271,32 +266,53 @@ func (c *FHIRClient) createTransactionBundle(resources []json.RawMessage) map[st
 	}
 }
 
-// createEntryFromResource creates a transaction Bundle entry from a parsed resource
-func (c *FHIRClient) createEntryFromResource(resource map[string]any) map[string]any {
-	resourceType := lib.ResourceType(resource)
-	id := lib.ResourceID(resource)
-
-	// Re-marshal the resource to JSON
-	resourceJSON, err := json.Marshal(resource)
-	if err != nil {
-		// Fallback if marshal fails (shouldn't happen)
-		return map[string]any{
-			"request": map[string]any{
-				"method": "POST",
-				"url":    resourceType,
-			},
-		}
+// stringField returns the value of a string field, or "" if the field is absent or not a string.
+func stringField(fields map[string]json.RawMessage, name string) string {
+	var value string
+	if raw, ok := fields[name]; ok {
+		_ = json.Unmarshal(raw, &value)
 	}
+	return value
+}
+
+// bundleEntryResources returns the raw resource of each Bundle entry that holds a resource object.
+func bundleEntryResources(bundle map[string]json.RawMessage) []json.RawMessage {
+	var entries []json.RawMessage
+	if err := json.Unmarshal(bundle["entry"], &entries); err != nil {
+		return nil
+	}
+
+	resources := make([]json.RawMessage, 0, len(entries))
+	for _, entryRaw := range entries {
+		var entry struct {
+			Resource json.RawMessage `json:"resource"`
+		}
+		if err := json.Unmarshal(entryRaw, &entry); err != nil {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(entry.Resource, &fields); err != nil || fields == nil {
+			continue
+		}
+		resources = append(resources, entry.Resource)
+	}
+	return resources
+}
+
+// createEntryFromResource creates a transaction Bundle entry from a raw resource.
+func (c *FHIRClient) createEntryFromResource(resourceRaw json.RawMessage) map[string]any {
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(resourceRaw, &fields)
+	resourceType := stringField(fields, "resourceType")
+	id := stringField(fields, "id")
 
 	var request map[string]any
 	if id != "" {
-		// Use PUT to create/update with known ID
 		request = map[string]any{
 			"method": "PUT",
 			"url":    fmt.Sprintf("%s/%s", resourceType, id),
 		}
 	} else {
-		// Use POST to create with server-assigned ID
 		request = map[string]any{
 			"method": "POST",
 			"url":    resourceType,
@@ -304,7 +320,7 @@ func (c *FHIRClient) createEntryFromResource(resource map[string]any) map[string
 	}
 
 	return map[string]any{
-		"resource": json.RawMessage(resourceJSON),
+		"resource": resourceRaw,
 		"request":  request,
 	}
 }

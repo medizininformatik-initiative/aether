@@ -45,7 +45,7 @@ func TestTORCHClient_CancelExtraction_RedirectIsError(t *testing.T) {
 func TestTORCHClient_CancelExtraction_RejectedIsError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
-		_, _ = w.Write([]byte(`cannot be $cancel: already completed`))
+		_, _ = w.Write([]byte(`cannot be $cancel: Patient/123`))
 	}))
 	defer server.Close()
 
@@ -57,7 +57,8 @@ func TestTORCHClient_CancelExtraction_RejectedIsError(t *testing.T) {
 	require.ErrorAs(t, err, &torchErr)
 	assert.Equal(t, "cancel", torchErr.Operation)
 	assert.Equal(t, http.StatusConflict, torchErr.StatusCode)
-	assert.Contains(t, torchErr.Message, "already completed")
+	assert.NotContains(t, torchErr.Message, "Patient/123")
+	assert.NotEmpty(t, torchErr.Message)
 }
 
 func TestTORCHClient_CancelExtraction_SendsCredentials(t *testing.T) {

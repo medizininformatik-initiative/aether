@@ -133,6 +133,24 @@ func (e *TORCHError) IsRetryable() bool {
 // patient IDs of a cohort.
 const hiddenBodyText = "aether does not show the response body because it can contain patient IDs"
 
+// safeErrorAnswer returns the text of an error answer of TORCH for a log or an
+// error. TORCH can copy text of the FHIR server into the answer, so only the
+// severity and the code of each issue of an OperationOutcome stay.
+func safeErrorAnswer(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	var outcome OperationOutcome
+	if err := json.Unmarshal(body, &outcome); err != nil || outcome.ResourceType != "OperationOutcome" || len(outcome.Issue) == 0 {
+		return hiddenBodyText
+	}
+	issues := make([]string, 0, len(outcome.Issue))
+	for _, issue := range outcome.Issue {
+		issues = append(issues, issue.Severity+"/"+issue.Code)
+	}
+	return "OperationOutcome: " + strings.Join(issues, ", ") + "; " + hiddenBodyText
+}
+
 // cohortRejectionMessage replaces the response body when TORCH rejects a
 // request that carries patient IDs.
 const cohortRejectionMessage = "TORCH rejected the extraction request; aether does not show the response body because it can contain patient IDs"
@@ -727,7 +745,7 @@ func (c *TORCHClient) downloadFileOnce(fileURL, destPath string, compress bool, 
 		return models.FHIRDataFile{}, &TORCHError{
 			Operation:  "download",
 			StatusCode: resp.StatusCode,
-			Message:    string(bodyBytes),
+			Message:    safeErrorAnswer(bodyBytes),
 			ErrorType:  errorType,
 		}
 	}

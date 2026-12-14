@@ -85,7 +85,6 @@ aether/
 │       ├── fhir.go           # FHIR parsing
 │       └── logging.go        # Logging
 ├── tests/
-│   ├── unit/                 # Unit tests
 │   ├── integration/          # Integration tests
 │   └── contract/             # HTTP service contracts
 ├── config/

@@ -80,8 +80,10 @@ go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
 CI runs `make mutation-diff` on each pull request that changes a Go source file
 in `internal/`. `MUTATION_REF` is the base branch of the pull request.
 
-The settings are in `.gremlins.yaml`. Integration mode is necessary, because the
-tests are in `tests/`, outside the package under test. In integration mode,
+The settings are in `.gremlins.yaml`. Integration mode is necessary, because
+tests in `tests/integration` kill many mutants of the packages in `internal/`.
+Only `internal/ui` loses no kill without it. The table and the reason for each
+part of the tooling are in `docs/development/testing.md`. In integration mode,
 gremlins runs the complete test suite for each mutant. To make this faster,
 `scripts/mutation.sh` puts a `go` wrapper (`scripts/mutationgo`) first on the
 `PATH` of gremlins:

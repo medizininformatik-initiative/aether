@@ -504,6 +504,10 @@ func (c *TORCHClient) PollExtractionStatus(extractionURL string, showProgress bo
 		// Send request (single attempt; the poll loop owns the retry cadence)
 		resp, doErr := c.httpClient.DoOnce(req)
 		if doErr != nil {
+			if lib.IsPermanentConnectError(doErr) {
+				c.logger.Error("TORCH poll request cannot succeed", "error", doErr, "attempt", pollConfig.PollCount)
+				return nil, fmt.Errorf("poll TORCH extraction: %w", doErr)
+			}
 			// Treat transient HTTP errors (timeouts, connection resets) as recoverable
 			// during polling — the extraction may still be running on the server.
 			// The overall extraction timeout provides the safety net.

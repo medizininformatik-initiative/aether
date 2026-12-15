@@ -1,6 +1,8 @@
 package lib
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"math"
@@ -73,6 +75,26 @@ func IsNetworkError(err error) bool {
 		errors.As(err, &dnsErr) ||
 		hasTransientErrno(err) ||
 		isTruncatedStream(err)
+}
+
+// IsPermanentConnectError reports whether a repeat of the request cannot
+// succeed: the certificate of the server is not valid, or the host name does
+// not exist. It decides by error type only; the error text is never searched.
+func IsPermanentConnectError(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	var verifyErr *tls.CertificateVerificationError
+	var authorityErr x509.UnknownAuthorityError
+	var hostnameErr x509.HostnameError
+	var invalidErr x509.CertificateInvalidError
+	var dnsErr *net.DNSError
+	return errors.As(err, &verifyErr) ||
+		errors.As(err, &authorityErr) ||
+		errors.As(err, &hostnameErr) ||
+		errors.As(err, &invalidErr) ||
+		(errors.As(err, &dnsErr) && dnsErr.IsNotFound)
 }
 
 // isSocketFailure accepts a failed read or write on an open connection. A

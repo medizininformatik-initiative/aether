@@ -3,6 +3,8 @@ package lib_test
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -322,6 +324,31 @@ func TestShouldRetry(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.expected, lib.ShouldRetry(tt.errorType, tt.currentRetries, tt.maxRetries))
+		})
+	}
+}
+
+func TestIsPermanentConnectError(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "unknown certificate authority", err: &url.Error{Op: "Get", URL: "https://torch.example", Err: x509.UnknownAuthorityError{}}, want: true},
+		{name: "certificate for another host", err: &url.Error{Op: "Get", URL: "https://torch.example", Err: x509.HostnameError{Host: "torch.example"}}, want: true},
+		{name: "expired certificate", err: fmt.Errorf("poll: %w", x509.CertificateInvalidError{Reason: x509.Expired}), want: true},
+		{name: "certificate verification in a TLS handshake", err: &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}, want: true},
+		{name: "unknown host", err: &net.DNSError{Err: "no such host", Name: "torch.example", IsNotFound: true}, want: true},
+		{name: "DNS server that does not answer", err: &net.DNSError{Err: "server misbehaving", Name: "torch.example", IsTemporary: true}, want: false},
+		{name: "connection reset", err: &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}, want: false},
+		{name: "timeout", err: &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}, want: false},
+		{name: "error text names a certificate", err: errors.New("x509: certificate signed by unknown authority"), want: false},
+		{name: "nil error", err: nil, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, lib.IsPermanentConnectError(tt.err))
 		})
 	}
 }

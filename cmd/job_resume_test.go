@@ -118,6 +118,23 @@ func TestRunPipelineContinue_AdvancesPastCompletedStep(t *testing.T) {
 	assert.Equal(t, string(models.StepWait), job.CurrentStep)
 }
 
+func TestRunPipelineContinue_KeepsAChangeThatAnotherProcessSavedBeforeTheLock(t *testing.T) {
+	configPath, jobsDir, jobID := startJobFor(t, localImportWaitConfig)
+	changeJobBeforeLock(t, jobsDir, jobID, func(job *models.PipelineJob) {
+		job.CancelledTORCHJobID = "torch-job-7"
+		setStepStatus(job, models.StepWait, models.StepStatusWaiting)
+	})
+
+	require.NoError(t, runPipelineContinue(pipelineContinueCmd, []string{configPath, jobID}))
+
+	job, err := pipeline.LoadJob(jobsDir, jobID)
+	require.NoError(t, err)
+	assert.Equal(t, "torch-job-7", job.CancelledTORCHJobID)
+	wait, ok := models.GetStepByName(*job, models.StepWait)
+	require.True(t, ok)
+	assert.Equal(t, models.StepStatusWaiting, wait.Status)
+}
+
 func TestRunPipelineContinue_CompletesJobWhenNoStepIsLeft(t *testing.T) {
 	configPath, jobsDir, jobID := startJobFor(t, localImportOnlyConfig)
 	rewriteJob(t, jobsDir, jobID, func(job *models.PipelineJob) {

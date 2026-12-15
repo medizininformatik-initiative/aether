@@ -118,6 +118,11 @@ func LoadConfig(configFile string) (*models.ProjectConfig, error) {
 	if err := config.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}
+	if config.Services.CRTDLPreprocessing.Enabled {
+		if _, err := LoadEnrichments(config.Services.CRTDLPreprocessing); err != nil {
+			return nil, fmt.Errorf("invalid configuration: %w", err)
+		}
+	}
 	if err := models.ValidateJobsDir(config.JobsDir); err != nil {
 		return nil, err
 	}

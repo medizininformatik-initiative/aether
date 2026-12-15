@@ -3040,3 +3040,68 @@ jobs_dir: "` + jobsDir + `"
 		assert.Equal(t, "http://localhost:8080/fhir", config.Services.Validation.URL)
 	})
 }
+
+func TestConfigLoading_CRTDLPreprocessingRules(t *testing.T) {
+	tmpDir := t.TempDir()
+	jobsDir := filepath.Join(tmpDir, "jobs")
+	require.NoError(t, os.MkdirAll(jobsDir, 0755))
+
+	const validInline = `    enrichments:
+      - group_reference: "https://example.org/Patient"
+        attributes_to_add:
+          - attribute_ref: "Patient.id"
+`
+	const validFile = `[{"groupReference":"https://example.org/Patient","attributesToAdd":[{"attributeRef":"Patient.id"}]}]`
+	const invalidFile = `[{"groupReference":"","attributesToAdd":[{"attributeRef":"Patient.id"}]}]`
+
+	load := func(t *testing.T, preprocessing string) (*models.ProjectConfig, error) {
+		configFile := filepath.Join(tmpDir, "config.yaml")
+		content := `services:
+  crtdl_preprocessing:
+    enabled: true
+` + preprocessing + `pipeline:
+  enabled_steps:
+    - local_import
+jobs_dir: "` + jobsDir + `"
+`
+		require.NoError(t, os.WriteFile(configFile, []byte(content), 0644))
+		return services.LoadConfig(configFile)
+	}
+	writeRules := func(t *testing.T, rules string) string {
+		path := filepath.Join(tmpDir, "enrichments.json")
+		require.NoError(t, os.WriteFile(path, []byte(rules), 0644))
+		return path
+	}
+
+	t.Run("refuses inline rules together with a rule file", func(t *testing.T) {
+		path := writeRules(t, validFile)
+		_, err := load(t, "    enrichments_path: \""+path+"\"\n"+validInline)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "cannot specify both")
+	})
+
+	t.Run("refuses an invalid inline rule", func(t *testing.T) {
+		_, err := load(t, "    enrichments:\n      - group_reference: \"\"\n        attributes_to_add:\n          - attribute_ref: \"Patient.id\"\n")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "groupReference is required")
+	})
+
+	t.Run("refuses an invalid rule in a file", func(t *testing.T) {
+		path := writeRules(t, invalidFile)
+		_, err := load(t, "    enrichments_path: \""+path+"\"\n")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "groupReference is required")
+	})
+
+	t.Run("accepts valid inline rules", func(t *testing.T) {
+		config, err := load(t, validInline)
+		require.NoError(t, err)
+		assert.Len(t, config.Services.CRTDLPreprocessing.Enrichments, 1)
+	})
+
+	t.Run("accepts valid rules in a file", func(t *testing.T) {
+		path := writeRules(t, validFile)
+		_, err := load(t, "    enrichments_path: \""+path+"\"\n")
+		require.NoError(t, err)
+	})
+}

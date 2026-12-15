@@ -245,6 +245,12 @@ func loadEnrichmentsFromFile(path string) ([]models.GroupEnrichment, error) {
 		return nil, fmt.Errorf("failed to parse enrichments file: %w", err)
 	}
 
+	for i, enrichment := range enrichments {
+		if err := enrichment.Validate(); err != nil {
+			return nil, fmt.Errorf("enrichments file %q rule %d: %w", path, i, err)
+		}
+	}
+
 	return enrichments, nil
 }
 

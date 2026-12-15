@@ -167,6 +167,7 @@ func (c *ProjectConfig) Validate() error {
 		c.validateTORCHConfig,
 		c.validateSendConfig,
 		c.validateServiceURLsWellFormed,
+		c.Services.CRTDLPreprocessing.Validate,
 		c.ValidateCommon,
 	)
 }

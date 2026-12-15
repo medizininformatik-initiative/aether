@@ -1,6 +1,7 @@
 package services
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -164,4 +165,66 @@ func TestWithTimeout_KeepsTransportAndRetryConfig(t *testing.T) {
 	assert.Same(t, shared.client.Transport, copied.client.Transport)
 	assert.Equal(t, shared.retryConfig, copied.retryConfig)
 	assert.Equal(t, time.Minute, copied.Timeout())
+}
+
+func newPollTestClient(baseURL string) *TORCHClient {
+	logger := lib.NewLogger(lib.LogLevelError)
+	shared := NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, logger)
+	return NewTORCHClient(models.TORCHConfig{
+		BaseURL:            baseURL,
+		ExtractionTimeout:  time.Minute,
+		PollingInterval:    10 * time.Millisecond,
+		MaxPollingInterval: 20 * time.Millisecond,
+	}, shared, logger)
+}
+
+func TestPollExtractionStatus_FailsAtOnceOnCertificateError(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+	}))
+	defer server.Close()
+	client := newPollTestClient(server.URL)
+
+	start := time.Now()
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-1", false)
+
+	require.Error(t, err)
+	assert.True(t, lib.IsPermanentConnectError(err), "error: %v", err)
+	assert.Less(t, time.Since(start), 5*time.Second)
+	assert.Zero(t, requests.Load(), "the TLS handshake must fail before a request arrives")
+}
+
+func TestPollExtractionStatus_FailsAtOnceOnUnknownHost(t *testing.T) {
+	client := newPollTestClient("http://torch.invalid")
+
+	start := time.Now()
+	_, err := client.PollExtractionStatus("http://torch.invalid/fhir/extraction/job-1", false)
+
+	require.Error(t, err)
+	assert.True(t, lib.IsPermanentConnectError(err), "error: %v", err)
+	assert.Less(t, time.Since(start), 5*time.Second)
+}
+
+func TestPollExtractionStatus_RepeatsAfterConnectionReset(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) == 1 {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			require.NoError(t, err)
+			_ = conn.(*net.TCPConn).SetLinger(0)
+			_ = conn.Close()
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"resourceType":"Parameters","parameter":[{"name":"output","part":[{"name":"url","valueUrl":"http://example.test/a.ndjson"}]}]}`))
+	}))
+	defer server.Close()
+	client := newPollTestClient(server.URL)
+
+	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-1", false)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"http://example.test/a.ndjson"}, urls)
+	assert.GreaterOrEqual(t, requests.Load(), int32(2))
 }

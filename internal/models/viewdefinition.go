@@ -42,8 +42,8 @@ func GetFixedIDColumn() ColumnDefinition {
 
 // patientCompartmentPaths maps FHIR R4 resource types in the Patient compartment to their
 // patient reference FHIRPath. Only resources with a single, clear patient reference element
-// are included. Resources with complex multi-element paths (AuditEvent, Appointment, Group,
-// Person, Provenance, Schedule) are intentionally excluded.
+// are included. Resources with complex multi-element paths (AppointmentResponse, AuditEvent,
+// Appointment, Group, Person, Provenance, Schedule) are intentionally excluded.
 // Source: https://hl7.org/fhir/R4/compartmentdefinition-patient.html
 var patientCompartmentPaths = map[string]string{
 	// Resources using subject.reference
@@ -82,7 +82,6 @@ var patientCompartmentPaths = map[string]string{
 	"RiskAssessment":           "subject.reference",
 	"ServiceRequest":           "subject.reference",
 	"Specimen":                 "subject.reference",
-	"SupplyRequest":            "subject.reference",
 
 	// Resources using patient.reference
 	"AllergyIntolerance":          "patient.reference",
@@ -109,6 +108,7 @@ var patientCompartmentPaths = map[string]string{
 	"Coverage":          "beneficiary.reference",
 	"EnrollmentRequest": "candidate.reference",
 	"ResearchSubject":   "individual.reference",
+	"SupplyRequest":     "deliverTo.reference",
 }
 
 // GetPatientReferencePath returns the FHIRPath to the patient reference for a given

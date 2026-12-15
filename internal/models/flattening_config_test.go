@@ -279,6 +279,10 @@ func TestGetPatientReferencePath(t *testing.T) {
 		path, ok = models.GetPatientReferencePath("EnrollmentRequest")
 		assert.True(t, ok)
 		assert.Equal(t, "candidate.reference", path)
+
+		path, ok = models.GetPatientReferencePath("SupplyRequest")
+		assert.True(t, ok)
+		assert.Equal(t, "deliverTo.reference", path)
 	})
 
 	t.Run("Patient resource is not in compartment map", func(t *testing.T) {
@@ -290,6 +294,7 @@ func TestGetPatientReferencePath(t *testing.T) {
 		nonCompartmentResources := []string{
 			"Organization", "Practitioner", "Medication", "Location",
 			"Device", "Substance", "HealthcareService", "PractitionerRole",
+			"AppointmentResponse",
 		}
 		for _, rt := range nonCompartmentResources {
 			_, ok := models.GetPatientReferencePath(rt)

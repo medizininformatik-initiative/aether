@@ -118,11 +118,14 @@ type TORCHError struct {
 	StatusCode int
 	Message    string
 	ErrorType  models.ErrorType
+	Cause      error
 }
 
 func (e *TORCHError) Error() string {
 	return fmt.Sprintf("TORCH %s error: HTTP %d: %s", e.Operation, e.StatusCode, e.Message)
 }
+
+func (e *TORCHError) Unwrap() error { return e.Cause }
 
 // IsRetryable returns true if this error should be retried
 func (e *TORCHError) IsRetryable() bool {
@@ -677,11 +680,25 @@ func (s *stallGuardReader) Read(p []byte) (int, error) {
 	return s.body.Read(p)
 }
 
+// readErrorReader keeps the first read error that is not io.EOF, so that a read
+// error of the body is told from a write error of the destination.
+type readErrorReader struct {
+	reader io.Reader
+	err    error
+}
+
+func (r *readErrorReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	if err != nil && err != io.EOF && r.err == nil {
+		r.err = err
+	}
+	return n, err
+}
+
 // downloadFile downloads a single file, retrying transient failures. The file
-// GET is idempotent, so a fresh attempt is safe; a stall or mid-body write error
-// is not a *TORCHError and so is not retried (retrying from scratch would repeat
-// the stall or waste a full re-transfer). Retry cadence follows the shared
-// client's config.
+// GET is idempotent, so a fresh attempt is safe. A read error of the response
+// body, a stall included, is transient and is retried; a write error of the
+// local file is not. Retry cadence follows the shared client's config.
 func (c *TORCHClient) downloadFile(fileURL, destPath string, compress bool, compressionLevel string) (models.FHIRDataFile, error) {
 	retry := c.httpClient.retryConfig
 	attempts := max(1, retry.MaxAttempts)
@@ -769,7 +786,8 @@ func (c *TORCHClient) downloadFileOnce(fileURL, destPath string, compress bool, 
 		writer = compWriter
 	}
 
-	bytesWritten, err := io.Copy(writer, guardedBody)
+	source := &readErrorReader{reader: guardedBody}
+	bytesWritten, err := io.Copy(writer, source)
 
 	// The compressed writer holds data in a buffer, so a write failure can
 	// surface at close time. Keep every close error, not just the first.
@@ -779,12 +797,21 @@ func (c *TORCHClient) downloadFileOnce(fileURL, destPath string, compress bool, 
 	}
 
 	if err != nil {
-		// A cancelled context surfaces from io.Copy as a generic error; recover the
-		// stall cause so the caller sees why the download aborted.
-		if cause := context.Cause(ctx); errors.Is(cause, errDownloadStalled) {
-			err = cause
-		}
 		_ = os.Remove(destPath)
+		if source.err != nil {
+			readErr := source.err
+			// A cancelled context surfaces as a generic read error; recover the
+			// stall cause so the caller sees why the download aborted.
+			if cause := context.Cause(ctx); errors.Is(cause, errDownloadStalled) {
+				readErr = cause
+			}
+			return models.FHIRDataFile{}, &TORCHError{
+				Operation: "download",
+				Message:   "failed to read response body: " + readErr.Error(),
+				ErrorType: models.ErrorTypeTransient,
+				Cause:     readErr,
+			}
+		}
 		return models.FHIRDataFile{}, fmt.Errorf("failed to write file: %w", err)
 	}
 

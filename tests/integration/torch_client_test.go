@@ -2360,6 +2360,96 @@ func TestTORCHClient_DownloadExtractionFiles_RetriesTransientThenSucceeds(t *tes
 	assert.GreaterOrEqual(t, atomic.LoadInt32(&calls), int32(3), "server should have been retried")
 }
 
+// A connection that breaks while the body arrives is a read error. It is
+// transient, so the download starts again.
+func TestTORCHClient_DownloadExtractionFiles_RetriesBrokenBody(t *testing.T) {
+	var calls int32
+	line := `{"resourceType":"Patient","id":"1"}` + "\n"
+	fileServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/fhir+ndjson")
+		if atomic.AddInt32(&calls, 1) == 1 {
+			w.Header().Set("Content-Length", fmt.Sprint(len(line)*2))
+			_, _ = w.Write([]byte(line))
+			return
+		}
+		_, _ = w.Write([]byte(line))
+	}))
+	defer fileServer.Close()
+
+	logger := lib.NewLogger(lib.LogLevelError)
+	httpClient := services.NewHTTPClient(5*time.Second, testhelpers.FastRetryConfig(), models.TLSConfig{}, logger)
+	client := services.NewTORCHClient(models.TORCHConfig{
+		BaseURL:              fileServer.URL,
+		Auth:                 models.AuthConfig{Username: "u", Password: "p"},
+		DownloadStallTimeout: 1 * time.Second,
+	}, httpClient, logger)
+
+	files, err := client.DownloadExtractionFiles(
+		[]string{fileServer.URL + "/out.ndjson"}, t.TempDir(), false, false, "")
+
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, 1, files[0].LineCount)
+	assert.Equal(t, int32(2), atomic.LoadInt32(&calls))
+}
+
+// A body that always breaks fails with an error text that names a read error.
+func TestTORCHClient_DownloadExtractionFiles_BrokenBodyErrorNamesRead(t *testing.T) {
+	line := `{"resourceType":"Patient","id":"1"}` + "\n"
+	fileServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", fmt.Sprint(len(line)*2))
+		_, _ = w.Write([]byte(line))
+	}))
+	defer fileServer.Close()
+
+	logger := lib.NewLogger(lib.LogLevelError)
+	httpClient := services.NewHTTPClient(5*time.Second, testhelpers.FastRetryConfig(), models.TLSConfig{}, logger)
+	client := services.NewTORCHClient(models.TORCHConfig{
+		BaseURL:              fileServer.URL,
+		Auth:                 models.AuthConfig{Username: "u", Password: "p"},
+		DownloadStallTimeout: 1 * time.Second,
+	}, httpClient, logger)
+
+	_, err := client.DownloadExtractionFiles(
+		[]string{fileServer.URL + "/out.ndjson"}, t.TempDir(), false, false, "")
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to read response body")
+	assert.NotContains(t, err.Error(), "failed to write file")
+}
+
+// A write error of the local file does not go away, so the download fails at
+// once and does not ask the server again.
+func TestTORCHClient_DownloadExtractionFiles_WriteErrorFailsAtOnce(t *testing.T) {
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skip("/dev/full is not available")
+	}
+	var calls int32
+	fileServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		_, _ = w.Write([]byte(`{"resourceType":"Patient","id":"1"}` + "\n"))
+	}))
+	defer fileServer.Close()
+
+	logger := lib.NewLogger(lib.LogLevelError)
+	httpClient := services.NewHTTPClient(5*time.Second, testhelpers.FastRetryConfig(), models.TLSConfig{}, logger)
+	client := services.NewTORCHClient(models.TORCHConfig{
+		BaseURL:              fileServer.URL,
+		Auth:                 models.AuthConfig{Username: "u", Password: "p"},
+		DownloadStallTimeout: 1 * time.Second,
+	}, httpClient, logger)
+
+	dir := t.TempDir()
+	require.NoError(t, os.Symlink("/dev/full", filepath.Join(dir, "out.ndjson")))
+
+	_, err := client.DownloadExtractionFiles(
+		[]string{fileServer.URL + "/out.ndjson"}, dir, false, false, "")
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to write file")
+	assert.Equal(t, int32(1), atomic.LoadInt32(&calls))
+}
+
 // A TORCHClient built with a custom TLS config (InsecureSkipVerify) must be able
 // to download over HTTPS: the streaming download client clones the shared
 // client's custom *http.Transport, and that clone has to preserve the TLS

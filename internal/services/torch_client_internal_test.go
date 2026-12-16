@@ -81,8 +81,8 @@ func TestMakeAbsoluteURL(t *testing.T) {
 
 // A body that delivers headers plus a partial payload then goes silent must be
 // aborted by the stall watchdog with the stall-specific error, the half-written
-// file must be removed, and the stall must not be retried (retrying would just
-// repeat the stall). A short stall timeout keeps the test fast.
+// file must be removed, and the stall is tried again until the attempts end.
+// A short stall timeout keeps the test fast.
 func TestDownloadFile_MidBodyStallAborts(t *testing.T) {
 	logger := lib.NewLogger(lib.LogLevelError)
 
@@ -119,7 +119,7 @@ func TestDownloadFile_MidBodyStallAborts(t *testing.T) {
 	require.ErrorAs(t, err, &retryable)
 	assert.True(t, retryable.IsRetryable(), "a later attempt can overcome a stalled download")
 	assert.NoFileExists(t, destPath, "partial output file must be cleaned up after a stalled download")
-	assert.Equal(t, int32(1), hits.Load(), "a stalled download must not be retried")
+	assert.Equal(t, int32(3), hits.Load(), "a stalled download is tried again")
 	assert.Less(t, elapsed, 2*time.Second, "stall detection must stay well under the whole-request timeout")
 }
 

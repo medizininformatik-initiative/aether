@@ -1175,3 +1175,32 @@ func TestFHIRClient_UploadNDJSON_KeepsNumbersInUnwrappedBundle(t *testing.T) {
 	assert.Contains(t, body, `"value":1.10`)
 	assert.Contains(t, body, `"valueInteger":12345678901234567890`)
 }
+
+func TestFHIRClient_UploadNDJSON_NonObjectLineFailsBeforeRequest(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	logger := lib.NewLogger(lib.LogLevelError)
+	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, logger)
+	client := services.NewFHIRClient(models.SendConfig{
+		SendAs:    models.SendModeDirectResourceLoad,
+		URL:       server.URL,
+		BatchSize: 100,
+	}, httpClient, logger)
+
+	ndjsonContent := `{"resourceType":"Patient","id":"1"}
+
+[1,2]
+{"resourceType":"Patient","id":"2"}
+`
+	_, err := client.UploadNDJSON("/data/test.ndjson", strings.NewReader(ndjsonContent))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "test.ndjson")
+	assert.Contains(t, err.Error(), "line 3")
+	assert.Zero(t, requests)
+}

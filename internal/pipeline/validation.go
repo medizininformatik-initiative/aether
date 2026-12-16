@@ -103,6 +103,11 @@ func (validationStep) Run(ctx *StepContext) (StepResult, error) {
 
 		// Resumption: skip already-validated files
 		if _, err := os.Stat(reportFile); err == nil {
+			skippedErrors, err := countReportChunksWithErrors(reportFile)
+			if err != nil {
+				return StepResult{}, fmt.Errorf("failed to read validation report of %s: %w", baseName, err)
+			}
+			totalChunksWithErrors += skippedErrors
 			fmt.Printf("  ⊙ %s (already validated, skipping)\n", baseName)
 			logger.Debug("Skipping already validated file",
 				"filename", baseName,
@@ -296,6 +301,29 @@ func writeValidationReport(reportFile string, results []chunkValidationResult) (
 		return nil
 	})
 	return chunksWithErrors, err
+}
+
+// countReportChunksWithErrors returns the number of outcomes with errors in an existing report.
+func countReportChunksWithErrors(reportFile string) (int, error) {
+	f, err := os.Open(reportFile)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = f.Close() }()
+
+	count := 0
+	dec := json.NewDecoder(f)
+	for {
+		var outcome map[string]any
+		if err := dec.Decode(&outcome); err == io.EOF {
+			return count, nil
+		} else if err != nil {
+			return 0, fmt.Errorf("invalid OperationOutcome: %w", err)
+		}
+		if (&services.ValidationResult{OperationOutcome: outcome}).HasErrors() {
+			count++
+		}
+	}
 }
 
 // writeOutcomeLine writes the OperationOutcome of one chunk as a single NDJSON line.

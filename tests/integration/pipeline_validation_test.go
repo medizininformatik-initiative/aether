@@ -283,6 +283,33 @@ func TestExecuteValidationStep_ResumesProcessing(t *testing.T) {
 	assert.FileExists(t, filepath.Join(validationDir, "Observation.validation.ndjson"))
 }
 
+// TestExecuteValidationStep_FailOnError_StopsOnErrorsInSkippedReport verifies that a resumed run
+// counts the errors of a report that an earlier run wrote.
+func TestExecuteValidationStep_FailOnError_StopsOnErrorsInSkippedReport(t *testing.T) {
+	server := createMockBundleValidationServer(true)
+	defer server.Close()
+
+	tmpDir := t.TempDir()
+	job := testhelpers.CreateValidationTestJob(server.URL)
+	job.Config.Services.Validation.FailOnError = testhelpers.BoolPtr(true)
+	logger := testhelpers.CreateValidationTestLogger()
+
+	importDir := filepath.Join(tmpDir, "import")
+	require.NoError(t, os.MkdirAll(importDir, 0755))
+	testhelpers.WriteValidationNDJSON(t, filepath.Join(importDir, "Patient.ndjson"),
+		[]map[string]any{{"resourceType": "Patient", "id": "p1"}})
+
+	validationDir := filepath.Join(tmpDir, "validation")
+	require.NoError(t, os.MkdirAll(validationDir, 0755))
+	report := `{"resourceType":"OperationOutcome","issue":[{"severity":"error","code":"structure"}]}` + "\n" +
+		`{"resourceType":"OperationOutcome","issue":[{"severity":"warning","code":"structure"}]}` + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(validationDir, "Patient.validation.ndjson"), []byte(report), 0644))
+
+	err := testhelpers.RunPipelineStep(models.StepValidation, job, tmpDir, logger)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "1 chunk(s)")
+}
+
 // TestExecuteValidationStep_ConcurrencyRespected verifies concurrent requests are limited
 func TestExecuteValidationStep_ConcurrencyRespected(t *testing.T) {
 	var concurrentCount atomic.Int32

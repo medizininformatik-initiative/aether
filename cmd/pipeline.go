@@ -466,8 +466,8 @@ func runPipelineStatus(cmd *cobra.Command, args []string) error {
 	// Report the status the user sees elsewhere: an in_progress job that no
 	// process holds is stopped, and the text names the cause. This is display
 	// only; the state file keeps its value.
-	status := services.EffectiveJobStatus(config.JobsDir, *job)
-	fmt.Println(pipeline.GetJobSummary(job, status, services.EffectiveJobStatusText(config.JobsDir, *job)))
+	resolved := services.ResolveJobStatus(config.JobsDir, *job)
+	fmt.Println(pipeline.GetJobSummary(job, resolved.Status, resolved.Text))
 
 	fmt.Println("Steps:")
 	for _, step := range job.Steps {

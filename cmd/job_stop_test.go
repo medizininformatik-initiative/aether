@@ -393,7 +393,9 @@ func TestStopJob_HoldsJobLockWhileItStopsIdleJob(t *testing.T) {
 	var lockedDuringCancel atomic.Bool
 	var jobsDir, jobID string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		lockedDuringCancel.Store(services.IsJobLocked(jobsDir, jobID))
+		locked, err := services.IsJobLocked(jobsDir, jobID)
+		require.NoError(t, err)
+		lockedDuringCancel.Store(locked)
 	}))
 	defer server.Close()
 	logger := stopTestLogger()
@@ -408,7 +410,9 @@ func TestStopJob_HoldsJobLockWhileItStopsIdleJob(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.True(t, lockedDuringCancel.Load(), "the job lock must be held during the stop")
-	assert.False(t, services.IsJobLocked(jobsDir, jobID), "the stop must release the job lock")
+	locked, err := services.IsJobLocked(jobsDir, jobID)
+	require.NoError(t, err)
+	assert.False(t, locked, "the stop must release the job lock")
 }
 
 func TestJobStopCommand_StopsIdleJobThroughTheCLI(t *testing.T) {

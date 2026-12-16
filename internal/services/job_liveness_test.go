@@ -1,6 +1,8 @@
 package services
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -80,4 +82,38 @@ func TestEffectiveJobStatusText_LiveProcess(t *testing.T) {
 	defer func() { _ = lock.Release() }()
 
 	assert.Equal(t, "in_progress", EffectiveJobStatusText(jobsDir, job))
+}
+
+func brokenLockJobsDir(t *testing.T, jobID string) string {
+	t.Helper()
+	jobsDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(jobsDir, jobID), nil, 0o600))
+	return jobsDir
+}
+
+func TestIsJobLocked_ReportsErrorWhenTheCheckFails(t *testing.T) {
+	jobsDir := brokenLockJobsDir(t, "job-1")
+
+	locked, err := IsJobLocked(jobsDir, "job-1")
+
+	require.Error(t, err)
+	assert.False(t, locked)
+}
+
+func TestEffectiveJobStatus_FailedLockCheckKeepsSavedStatus(t *testing.T) {
+	jobsDir := brokenLockJobsDir(t, "job-1")
+	job := models.PipelineJob{JobID: "job-1", Status: models.JobStatusInProgress}
+
+	assert.Equal(t, models.JobStatusInProgress, EffectiveJobStatus(jobsDir, job))
+	assert.Equal(t, "in_progress", EffectiveJobStatusText(jobsDir, job))
+}
+
+func TestResolveJobStatus_ReturnsStatusAndTextFromOneCheck(t *testing.T) {
+	jobsDir := t.TempDir()
+	job := models.PipelineJob{JobID: "job-1", Status: models.JobStatusInProgress}
+
+	got := ResolveJobStatus(jobsDir, job)
+
+	assert.Equal(t, models.JobStatusStopped, got.Status)
+	assert.Equal(t, "stopped (process died)", got.Text)
 }

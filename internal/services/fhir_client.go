@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
@@ -100,7 +101,8 @@ func (c *FHIRClient) UploadNDJSON(filePath string, reader io.Reader) (*FHIRUploa
 // returns the resources that remain after the last complete batch.
 func (c *FHIRClient) sendFullBatches(filePath string, reader io.Reader, stats *FHIRUploadStats) ([]json.RawMessage, error) {
 	batchSize := c.batchSize
-	dec := json.NewDecoder(reader)
+	lines := &newlineIndex{r: reader}
+	dec := json.NewDecoder(lines)
 	var batch []json.RawMessage
 
 	for {
@@ -110,6 +112,11 @@ func (c *FHIRClient) sendFullBatches(filePath string, reader io.Reader, stats *F
 				break
 			}
 			return batch, fmt.Errorf("error reading %s: %w", filepath.Base(filePath), err)
+		}
+
+		if !isJSONObject(raw) {
+			line := lines.lineAt(dec.InputOffset() - int64(len(raw)))
+			return nil, fmt.Errorf("%s line %d: expected a JSON object", filepath.Base(filePath), line)
 		}
 
 		batch = append(batch, raw)
@@ -123,6 +130,34 @@ func (c *FHIRClient) sendFullBatches(filePath string, reader io.Reader, stats *F
 	}
 
 	return batch, nil
+}
+
+func isJSONObject(raw json.RawMessage) bool {
+	return len(raw) > 0 && raw[0] == '{'
+}
+
+// newlineIndex records the offset of each newline that passes through it, so
+// that a byte offset maps to a line number.
+type newlineIndex struct {
+	r        io.Reader
+	offset   int64
+	newlines []int64
+}
+
+func (n *newlineIndex) Read(p []byte) (int, error) {
+	count, err := n.r.Read(p)
+	for i := 0; i < count; i++ {
+		if p[i] == '\n' {
+			n.newlines = append(n.newlines, n.offset+int64(i))
+		}
+	}
+	n.offset += int64(count)
+	return count, err
+}
+
+// lineAt returns the 1-based line number of the byte at offset.
+func (n *newlineIndex) lineAt(offset int64) int {
+	return sort.Search(len(n.newlines), func(i int) bool { return n.newlines[i] >= offset }) + 1
 }
 
 // flushBatch sends one batch and counts it in stats.

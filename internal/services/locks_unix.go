@@ -3,7 +3,9 @@
 package services
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -94,34 +96,36 @@ func (jl *JobLock) Release() error {
 // IsJobLocked checks if a job is currently locked by any process (Unix implementation)
 // It takes the lock for a very short time to find out if the lock is free, and
 // then releases it. AcquireJobLock retries, thus this probe does not make a
-// concurrent acquisition fail.
-func IsJobLocked(jobsDir string, jobID string) bool {
-	jobDir := GetJobDir(jobsDir, jobID)
-	lockPath := filepath.Join(jobDir, ".lock")
+// concurrent acquisition fail. It returns an error if the check itself fails.
+func IsJobLocked(jobsDir string, jobID string) (bool, error) {
+	lockPath := filepath.Join(GetJobDir(jobsDir, jobID), ".lock")
 
-	// If lock file doesn't exist, job is not locked
-	if _, err := os.Stat(lockPath); os.IsNotExist(err) {
-		return false
+	if _, err := os.Stat(lockPath); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to check lock file: %w", err)
 	}
 
-	// Try to open lock file
 	lockFile, err := os.Open(lockPath)
 	if err != nil {
-		// Can't open lock file - assume not locked
-		return false
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to open lock file: %w", err)
 	}
 	defer func() {
 		_ = lockFile.Close()
 	}()
 
-	// Try to acquire lock (non-blocking)
 	err = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	if err != nil {
-		// Lock is held by another process
-		return err == syscall.EWOULDBLOCK
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return true, nil
+		}
+		return false, fmt.Errorf("failed to test lock: %w", err)
 	}
 
-	// We acquired the lock - release it immediately
 	_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-	return false
+	return false, nil
 }

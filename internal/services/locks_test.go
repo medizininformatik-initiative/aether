@@ -23,7 +23,9 @@ func TestAcquireJobLockCreatesLockFileAndReportsLocked(t *testing.T) {
 	jobsDir := t.TempDir()
 	jobID := "job-acquire"
 
-	assert.False(t, IsJobLocked(jobsDir, jobID), "job should not be locked before acquire")
+	locked, err := IsJobLocked(jobsDir, jobID)
+	require.NoError(t, err)
+	assert.False(t, locked, "job should not be locked before acquire")
 
 	lock, err := AcquireJobLock(jobsDir, jobID, testLockLogger())
 	require.NoError(t, err)
@@ -35,10 +37,14 @@ func TestAcquireJobLockCreatesLockFileAndReportsLocked(t *testing.T) {
 	assert.Contains(t, string(content), "pid=")
 	assert.True(t, strings.Contains(string(content), "time="), "lock file should record acquisition time")
 
-	assert.True(t, IsJobLocked(jobsDir, jobID), "job should report locked while held")
+	locked, err = IsJobLocked(jobsDir, jobID)
+	require.NoError(t, err)
+	assert.True(t, locked, "job should report locked while held")
 
 	require.NoError(t, lock.Release())
-	assert.False(t, IsJobLocked(jobsDir, jobID), "job should report unlocked after release")
+	locked, err = IsJobLocked(jobsDir, jobID)
+	require.NoError(t, err)
+	assert.False(t, locked, "job should report unlocked after release")
 }
 
 func TestAcquireJobLockFailsWhenAlreadyHeld(t *testing.T) {
@@ -80,12 +86,16 @@ func TestWithJobLockPropagatesErrorAndReleases(t *testing.T) {
 
 	wantErr := errors.New("callback failed")
 	err := WithJobLock(jobsDir, jobID, testLockLogger(), func() error {
-		assert.True(t, IsJobLocked(jobsDir, jobID), "lock should be held during callback")
+		locked, err := IsJobLocked(jobsDir, jobID)
+		require.NoError(t, err)
+		assert.True(t, locked, "lock should be held during callback")
 		return wantErr
 	})
 	require.ErrorIs(t, err, wantErr)
 
-	assert.False(t, IsJobLocked(jobsDir, jobID), "lock should be released after WithJobLock returns")
+	locked, err := IsJobLocked(jobsDir, jobID)
+	require.NoError(t, err)
+	assert.False(t, locked, "lock should be released after WithJobLock returns")
 
 	// A follow-up acquire must succeed, proving the lock was released.
 	lock, err := AcquireJobLock(jobsDir, jobID, testLockLogger())

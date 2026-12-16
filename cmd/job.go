@@ -249,10 +249,11 @@ func runJobList(cmd *cobra.Command, args []string) error {
 		elapsed := time.Since(job.CreatedAt)
 		elapsedStr := formatDuration(elapsed)
 
+		resolved := services.ResolveJobStatus(config.JobsDir, *job)
 		jobs = append(jobs, jobSummary{
 			ID:         job.JobID,
-			Status:     services.EffectiveJobStatus(config.JobsDir, *job),
-			StatusText: services.EffectiveJobStatusText(config.JobsDir, *job),
+			Status:     resolved.Status,
+			StatusText: resolved.Text,
 			Step:       job.CurrentStep,
 			Files:      job.TotalFiles,
 			CreatedAt:  job.CreatedAt,
@@ -403,7 +404,14 @@ func stopRunningJob(jobsDir string, jobID string, wait time.Duration, poll time.
 	defer func() { _ = services.ClearStopRequest(jobsDir, jobID) }()
 
 	deadline := time.Now().Add(wait)
-	for services.IsJobLocked(jobsDir, jobID) {
+	for {
+		locked, err := services.IsJobLocked(jobsDir, jobID)
+		if err != nil {
+			return fmt.Errorf("failed to check the lock of job %s: %w", jobID, err)
+		}
+		if !locked {
+			break
+		}
 		if time.Now().After(deadline) && !stopRecorded(jobsDir, jobID) {
 			return fmt.Errorf("the process of job %s did not end in %s", jobID, wait)
 		}

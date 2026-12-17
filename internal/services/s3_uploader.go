@@ -42,7 +42,7 @@ type AWSS3Uploader struct {
 }
 
 // proxyAuthTransport wraps an http.RoundTripper to inject a Proxy-Authorization
-// header on every request. This allows HTTP-level auth (basic/oauth2) for proxied
+// header on every request. This allows HTTP basic auth for proxied
 // S3 endpoints without conflicting with the AWS Authorization header.
 type proxyAuthTransport struct {
 	base      http.RoundTripper
@@ -76,7 +76,6 @@ func NewAWSS3Uploader(s3Config models.S3Config, auth models.AuthConfig, tlsConfi
 			authValue: "Basic " + encoded,
 		}
 	}
-	// OAuth2 proxy auth would need token refresh; for now basic auth covers the primary use case
 
 	// Build AWS config with static credentials
 	cfg, err := awsconfig.LoadDefaultConfig(context.Background(),

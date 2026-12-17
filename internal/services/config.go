@@ -126,6 +126,7 @@ func LoadConfig(configFile string) (*models.ProjectConfig, error) {
 	if err := models.ValidateJobsDir(config.JobsDir); err != nil {
 		return nil, err
 	}
+	warnIgnoredS3AuthKeys(config)
 	return config, nil
 }
 
@@ -143,7 +144,18 @@ func LoadSendConfig(configFile string) (*models.ProjectConfig, error) {
 	if err := models.ValidateJobsDir(config.JobsDir); err != nil {
 		return nil, err
 	}
+	warnIgnoredS3AuthKeys(config)
 	return config, nil
+}
+
+// warnIgnoredS3AuthKeys warns about auth keys that s3_upload does not use.
+func warnIgnoredS3AuthKeys(config *models.ProjectConfig) {
+	keys := config.Services.Send.IgnoredS3AuthKeys()
+	if len(keys) == 0 {
+		return
+	}
+	lib.DefaultLogger.Warn("send_as s3_upload uses only username and password for the proxy; aether ignores these auth keys",
+		"keys", strings.Join(keys, ", "))
 }
 
 // readConfigFile decodes the file, the environment overrides and the defaults

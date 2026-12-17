@@ -127,11 +127,12 @@ type recordingFileOps struct {
 	renamedTo   string
 	removed     string
 	renameErr   error
+	writeErr    error
 }
 
 func (r *recordingFileOps) WriteFile(name string, _ []byte, _ os.FileMode) error {
 	r.written = name
-	return nil
+	return r.writeErr
 }
 
 func (r *recordingFileOps) Rename(oldpath, newpath string) error {
@@ -165,6 +166,18 @@ func TestAtomicWriteFileWithRemovesTheTemporaryFileWhenRenameFails(t *testing.T)
 
 	require.Error(t, err)
 	assert.Equal(t, ops.written, ops.removed, "the temporary file must be removed")
+}
+
+func TestAtomicWriteFileWithRemovesTheTemporaryFileWhenTheWriteFails(t *testing.T) {
+	ops := &recordingFileOps{writeErr: errors.New("no space left on device")}
+	dest := filepath.Join(t.TempDir(), "state.json")
+
+	err := lib.AtomicWriteFileWith(ops, dest, []byte("{}"), 0644)
+
+	require.ErrorIs(t, err, ops.writeErr)
+	assert.NotEmpty(t, ops.written)
+	assert.Equal(t, ops.written, ops.removed, "the temporary file must be removed")
+	assert.Zero(t, ops.renamedFrom, "a failed write must not reach the rename")
 }
 
 func TestRemoveStaleTempFilesRemovesOnlyTemporaryFiles(t *testing.T) {

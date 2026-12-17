@@ -146,6 +146,7 @@ func AtomicWriteFileWith(ops FileOps, dest string, data []byte, perm os.FileMode
 	tmp := tempPath(dest)
 
 	if err := ops.WriteFile(tmp, data, perm); err != nil {
+		_ = ops.Remove(tmp)
 		return fmt.Errorf("failed to write temporary file: %w", err)
 	}
 

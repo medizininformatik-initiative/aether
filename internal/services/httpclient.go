@@ -25,6 +25,9 @@ type HTTPClient struct {
 	// timeout. A service that continues to work on an abandoned request gets
 	// more load from each retry.
 	noTimeoutRetry bool
+	// downloadStall bounds the inactivity of a streamed download. Zero selects
+	// defaultDownloadStallTimeout.
+	downloadStall time.Duration
 }
 
 // NewHTTPClient creates an HTTP client with timeout, retry, and TLS configuration.
@@ -444,29 +447,34 @@ func downloadStatusError(resp *http.Response) *ServiceError {
 // Download downloads a file from a URL and writes it to a writer
 // Returns the number of bytes downloaded
 func (c *HTTPClient) Download(url string, writer io.Writer) (int64, error) {
-	resp, err := c.Get(url)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return 0, downloadStatusError(resp)
-	}
-
-	// Copy response body to writer
-	bytesWritten, err := io.Copy(writer, resp.Body)
-	if err != nil {
-		return bytesWritten, fmt.Errorf("failed to download: %w", err)
-	}
-
-	return bytesWritten, nil
+	return c.streamDownload(url, writer, nil)
 }
 
 // DownloadWithProgress downloads a file with progress callback
 // The callback is called periodically with bytes downloaded so far
 func (c *HTTPClient) DownloadWithProgress(url string, writer io.Writer, progressCallback func(int64)) (int64, error) {
-	resp, err := c.Get(url)
+	return c.streamDownload(url, writer, progressCallback)
+}
+
+// streamDownload has no total time limit. A download that keeps sending data
+// completes, and a download that sends no data for the stall window stops.
+func (c *HTTPClient) streamDownload(url string, writer io.Writer, progressCallback func(int64)) (int64, error) {
+	stall := c.downloadStall
+	if stall <= 0 {
+		stall = defaultDownloadStallTimeout
+	}
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, fmt.Errorf("failed to create download request: %w", err)
+	}
+
+	streaming := *c
+	streaming.client = c.newDownloadClient(stall)
+	resp, err := streaming.Do(req)
 	if err != nil {
 		return 0, err
 	}
@@ -476,15 +484,18 @@ func (c *HTTPClient) DownloadWithProgress(url string, writer io.Writer, progress
 		return 0, downloadStatusError(resp)
 	}
 
-	// Create a progress reader that calls the callback
-	reader := &ProgressReader{
-		Reader:   resp.Body,
-		Callback: progressCallback,
+	timer := time.AfterFunc(stall, func() { cancel(errDownloadStalled) })
+	defer timer.Stop()
+	var reader io.Reader = &stallGuardReader{body: resp.Body, timer: timer, stall: stall}
+	if progressCallback != nil {
+		reader = &ProgressReader{Reader: reader, Callback: progressCallback}
 	}
 
-	// Copy response body to writer
 	bytesWritten, err := io.Copy(writer, reader)
 	if err != nil {
+		if cause := context.Cause(ctx); errors.Is(cause, errDownloadStalled) {
+			err = cause
+		}
 		return bytesWritten, fmt.Errorf("failed to download: %w", err)
 	}
 

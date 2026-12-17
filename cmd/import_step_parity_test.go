@@ -106,3 +106,18 @@ func TestExecuteStepManually_TorchStepRunsOnLocalDefaultJob(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, models.StepStatusCompleted, s.Status)
 }
+
+func TestNewManualStepContext_ImportStepUsesPipelineHTTPClient(t *testing.T) {
+	config := &models.ProjectConfig{JobsDir: t.TempDir()}
+	job := &models.PipelineJob{
+		JobID:       "550e8400-e29b-41d4-a716-446655440000",
+		InputSource: "http://example.invalid/data.ndjson",
+		InputType:   models.InputTypeHTTP,
+		Config:      *config,
+	}
+
+	ctx, err := newManualStepContext(job, models.StepHttpImport, config, lib.NewLogger(lib.LogLevelError), nil)
+
+	require.NoError(t, err)
+	assert.Nil(t, ctx.HTTPClient)
+}

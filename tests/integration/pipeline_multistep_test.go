@@ -54,7 +54,8 @@ func TestPipelineMultiStep_AutomaticExecution(t *testing.T) {
 	config := models.ProjectConfig{
 		Services: models.ServiceConfig{
 			DIMP: models.DIMPConfig{
-				URL: dimpServer.URL,
+				BundleSplitThresholdMB: 10,
+				URL:                    dimpServer.URL,
 			},
 		},
 		Pipeline: models.PipelineConfig{
@@ -292,7 +293,8 @@ func TestPipelineMultiStep_JobStatePersistedBetweenSteps(t *testing.T) {
 	config := models.ProjectConfig{
 		Services: models.ServiceConfig{
 			DIMP: models.DIMPConfig{
-				URL: dimpServer.URL,
+				BundleSplitThresholdMB: 10,
+				URL:                    dimpServer.URL,
 			},
 		},
 		Pipeline: models.PipelineConfig{

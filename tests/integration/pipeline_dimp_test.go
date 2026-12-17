@@ -485,42 +485,6 @@ func TestExecuteDIMPStep_BundleCalcSizeError(t *testing.T) {
 	_ = testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
 }
 
-// TestExecuteDIMPStep_DefaultBundleThreshold tests default threshold when not configured
-func TestExecuteDIMPStep_DefaultBundleThreshold(t *testing.T) {
-	server := testhelpers.CreateMockDIMPServer()
-	defer server.Close()
-
-	tmpDir := t.TempDir()
-	job := testhelpers.CreateDIMPTestJob(server.URL)
-	job.Config.Services.DIMP.BundleSplitThresholdMB = 0 // Will use default 10MB
-	logger := testhelpers.CreateDIMPTestLogger()
-
-	importDir := filepath.Join(tmpDir, "import")
-	require.NoError(t, os.MkdirAll(importDir, 0755))
-
-	inputFile := filepath.Join(importDir, "bundles.ndjson")
-	bundle := map[string]any{
-		"resourceType": "Bundle",
-		"id":           "bundle1",
-		"type":         "collection",
-		"entry": []any{
-			map[string]any{
-				"resource": map[string]any{
-					"resourceType": "Patient",
-					"id":           "p1",
-				},
-			},
-		},
-	}
-	testhelpers.WriteDIMPNDJSON(t, inputFile, []map[string]any{bundle})
-
-	err := testhelpers.RunPipelineStep(models.StepDIMP, job, tmpDir, logger)
-	assert.NoError(t, err)
-
-	outputFile := filepath.Join(tmpDir, "dimp", "dimped_bundles.ndjson")
-	assert.FileExists(t, outputFile)
-}
-
 // TestExecuteDIMPStep_GetOrCreateStepExisting tests reusing existing step
 func TestExecuteDIMPStep_GetOrCreateStepExisting(t *testing.T) {
 	server := testhelpers.CreateMockDIMPServer()

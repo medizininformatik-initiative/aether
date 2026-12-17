@@ -222,13 +222,8 @@ func newDIMPProgressBar(inputFile string, totalResources int, logger *lib.Logger
 	return nil
 }
 
-// bundleSplitThresholdBytes returns the configured split threshold, 10 MB when unset.
 func bundleSplitThresholdBytes(job *models.PipelineJob) int {
-	thresholdMB := job.Config.Services.DIMP.BundleSplitThresholdMB
-	if thresholdMB <= 0 {
-		thresholdMB = 10
-	}
-	return thresholdMB * 1024 * 1024
+	return job.Config.Services.DIMP.BundleSplitThresholdMB * 1024 * 1024
 }
 
 func logResourceParseError(logger *lib.Logger, inputFile string, resourceNumber int, err error) error {

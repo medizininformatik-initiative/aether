@@ -163,13 +163,3 @@ func CreateCompressedFileWriter(filePath string, level string) (io.WriteCloser, 
 		encoder: encoder.(*zstd.Encoder),
 	}, nil
 }
-
-// ValidateCompressionLevel checks if the compression level is valid.
-func ValidateCompressionLevel(level string) error {
-	switch strings.ToLower(level) {
-	case "fastest", "default", "better", "best", "":
-		return nil
-	default:
-		return fmt.Errorf("invalid compression level %q: must be one of fastest, default, better, best", level)
-	}
-}

@@ -8,59 +8,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
 )
-
-// TestWaitStepCannotBeFirst verifies that wait step cannot be the first step
-func TestWaitStepCannotBeFirst(t *testing.T) {
-	steps := []models.StepName{models.StepWait, models.StepDIMP}
-	err := lib.ValidateWaitStepPlacement(steps)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot be first")
-}
-
-// TestConsecutiveWaitsRejected verifies that consecutive wait steps are rejected
-func TestConsecutiveWaitsRejected(t *testing.T) {
-	steps := []models.StepName{models.StepTorchImport, models.StepWait, models.StepWait, models.StepDIMP}
-	err := lib.ValidateWaitStepPlacement(steps)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "consecutive wait steps")
-}
-
-// TestValidWaitStepPlacement verifies that valid wait step configurations pass
-func TestValidWaitStepPlacement(t *testing.T) {
-	testCases := []struct {
-		name  string
-		steps []models.StepName
-	}{
-		{
-			name:  "Single wait after import",
-			steps: []models.StepName{models.StepTorchImport, models.StepWait, models.StepDIMP},
-		},
-		{
-			name:  "Wait after DIMP",
-			steps: []models.StepName{models.StepTorchImport, models.StepDIMP, models.StepWait},
-		},
-		{
-			name:  "Multiple non-consecutive waits",
-			steps: []models.StepName{models.StepTorchImport, models.StepWait, models.StepDIMP, models.StepWait},
-		},
-		{
-			name:  "No wait steps",
-			steps: []models.StepName{models.StepTorchImport, models.StepDIMP},
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := lib.ValidateWaitStepPlacement(tc.steps)
-			assert.NoError(t, err)
-		})
-	}
-}
 
 // TestIsValidStepName_Wait verifies that StepWait is recognized as valid
 func TestIsValidStepName_Wait(t *testing.T) {

@@ -66,7 +66,8 @@ func TestDIMPResumeAfterInterrupt(t *testing.T) {
 		JobsDir: jobsDir,
 		Services: models.ServiceConfig{
 			DIMP: models.DIMPConfig{
-				URL: dimpServer.URL,
+				BundleSplitThresholdMB: 10,
+				URL:                    dimpServer.URL,
 			},
 		},
 		Pipeline: models.PipelineConfig{

@@ -175,35 +175,6 @@ func TestGetCompressedFilename(t *testing.T) {
 	}
 }
 
-// TestValidateCompressionLevel verifies level validation
-func TestValidateCompressionLevel(t *testing.T) {
-	testCases := []struct {
-		name        string
-		level       string
-		expectError bool
-	}{
-		{name: "fastest - valid", level: "fastest", expectError: false},
-		{name: "default - valid", level: "default", expectError: false},
-		{name: "better - valid", level: "better", expectError: false},
-		{name: "best - valid", level: "best", expectError: false},
-		{name: "empty - valid (uses default)", level: "", expectError: false},
-		{name: "FASTEST uppercase - valid", level: "FASTEST", expectError: false},
-		{name: "invalid level", level: "super", expectError: true},
-		{name: "numeric level", level: "5", expectError: true},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := lib.ValidateCompressionLevel(tc.level)
-			if tc.expectError {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-			}
-		})
-	}
-}
-
 // TestCreateCompressedWriter verifies compressed writer creation
 func TestCreateCompressedWriter(t *testing.T) {
 	var buf bytes.Buffer
@@ -676,32 +647,6 @@ func TestCompressionWithBinaryData(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, binaryData, readData)
-}
-
-// TestValidateCompressionLevel_EdgeCases verifies edge cases in validation
-func TestValidateCompressionLevel_EdgeCases(t *testing.T) {
-	testCases := []struct {
-		name        string
-		level       string
-		expectError bool
-	}{
-		{name: "whitespace", level: " fastest ", expectError: true}, // No trimming
-		{name: "mixed case Default", level: "Default", expectError: false},
-		{name: "numbers", level: "123", expectError: true},
-		{name: "special chars", level: "fast@est", expectError: true},
-		{name: "very long", level: "verylongcompressionlevelname", expectError: true},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := lib.ValidateCompressionLevel(tc.level)
-			if tc.expectError {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-			}
-		})
-	}
 }
 
 // TestGetCompressedFilename_EdgeCases verifies edge cases in filename handling

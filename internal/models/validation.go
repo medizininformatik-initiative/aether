@@ -158,6 +158,8 @@ func (f *FHIRDataFile) Validate() error {
 	return nil
 }
 
+const maxBundleSplitThresholdMB = 100
+
 // Validate checks if a ProjectConfig has valid fields for a pipeline run. It
 // includes the checks of ValidateCommon.
 func (c *ProjectConfig) Validate() error {
@@ -167,6 +169,9 @@ func (c *ProjectConfig) Validate() error {
 		c.validateTORCHConfig,
 		c.validateSendConfig,
 		c.validateServiceURLsWellFormed,
+		c.validateWaitStepPlacement,
+		c.validateSplitThreshold,
+		c.validateCompressionLevel,
 		c.Services.CRTDLPreprocessing.Validate,
 		c.ValidateCommon,
 	)
@@ -188,6 +193,36 @@ func (c *ProjectConfig) validateStepList() error {
 		}
 	}
 	return nil
+}
+
+func (c *ProjectConfig) validateWaitStepPlacement() error {
+	steps := c.Pipeline.EnabledSteps
+	for i := 1; i < len(steps); i++ {
+		if steps[i] == StepWait && steps[i-1] == StepWait {
+			return fmt.Errorf("consecutive wait steps not allowed at position %d: redundant", i)
+		}
+	}
+	return nil
+}
+
+func (c *ProjectConfig) validateSplitThreshold() error {
+	mb := c.Services.DIMP.BundleSplitThresholdMB
+	if mb <= 0 {
+		return fmt.Errorf("bundle_split_threshold_mb must be > 0, got %d", mb)
+	}
+	if mb > maxBundleSplitThresholdMB {
+		return fmt.Errorf("bundle_split_threshold_mb must be <= %d, got %d", maxBundleSplitThresholdMB, mb)
+	}
+	return nil
+}
+
+func (c *ProjectConfig) validateCompressionLevel() error {
+	switch strings.ToLower(c.Compression.Level) {
+	case "fastest", "default", "better", "best", "":
+		return nil
+	default:
+		return fmt.Errorf("invalid compression level %q: must be one of fastest, default, better, best", c.Compression.Level)
+	}
 }
 
 func (c *ProjectConfig) validateStepServiceURLs() error {

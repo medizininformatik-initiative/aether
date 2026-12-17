@@ -86,23 +86,6 @@ func IsCRTDLFileWithHint(path string) (bool, string) {
 	return true, ""
 }
 
-// ValidateSplitConfig validates the Bundle split threshold configuration
-// Ensures threshold is positive, within limits, and logs warnings if appropriate
-func ValidateSplitConfig(thresholdMB int) error {
-	if thresholdMB <= 0 {
-		return fmt.Errorf("bundle_split_threshold_mb must be > 0, got %d", thresholdMB)
-	}
-
-	if thresholdMB > 100 {
-		return fmt.Errorf("bundle_split_threshold_mb must be <= 100MB, got %d (likely misconfiguration)", thresholdMB)
-	}
-
-	// Note: Values > 50MB should trigger a warning at runtime in the pipeline step
-	// This function only validates the value itself
-
-	return nil
-}
-
 // DetectOversizedResource checks if a non-Bundle resource exceeds the threshold
 // Returns OversizedResourceError if the resource is too large, nil otherwise
 func DetectOversizedResource(resource map[string]any, thresholdBytes int) *models.OversizedResourceError {
@@ -144,23 +127,5 @@ func DetectOversizedResource(resource map[string]any, thresholdBytes int) *model
 		}
 	}
 
-	return nil
-}
-
-// ValidateWaitStepPlacement ensures wait steps are correctly positioned in the pipeline
-// Rules:
-//   - Wait cannot be the first step (needs previous step output)
-//   - No consecutive wait steps (redundant)
-func ValidateWaitStepPlacement(steps []models.StepName) error {
-	for i, step := range steps {
-		if step == models.StepWait {
-			if i == 0 {
-				return fmt.Errorf("wait step cannot be first in pipeline: requires previous step output")
-			}
-			if steps[i-1] == models.StepWait {
-				return fmt.Errorf("consecutive wait steps not allowed at position %d: redundant", i)
-			}
-		}
-	}
 	return nil
 }

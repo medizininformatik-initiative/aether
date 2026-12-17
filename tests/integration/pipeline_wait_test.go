@@ -41,7 +41,8 @@ func TestPipelineWithWaitStep_PausesExecution(t *testing.T) {
 		JobsDir: jobsDir,
 		Services: models.ServiceConfig{
 			DIMP: models.DIMPConfig{
-				URL: "http://localhost:8083/fhir",
+				BundleSplitThresholdMB: 10,
+				URL:                    "http://localhost:8083/fhir",
 			},
 		},
 	}
@@ -456,7 +457,10 @@ func TestWaitStepValidation_Integration(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := lib.ValidateWaitStepPlacement(tc.steps)
+			cfg := models.DefaultConfig()
+			cfg.Services.DIMP.URL = "http://localhost:8080"
+			cfg.Pipeline.EnabledSteps = tc.steps
+			err := cfg.Validate()
 			if tc.expectError {
 				assert.Error(t, err)
 			} else {

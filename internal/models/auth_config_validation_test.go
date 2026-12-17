@@ -134,7 +134,7 @@ func TestAuthConfig_Validate_AcceptsAPIKeyAlone(t *testing.T) {
 func dimpAuthProjectConfig(auth models.AuthConfig) models.ProjectConfig {
 	return models.ProjectConfig{
 		Services: models.ServiceConfig{
-			DIMP: models.DIMPConfig{URL: "http://localhost:32861", Auth: auth},
+			DIMP: models.DIMPConfig{URL: "http://localhost:32861", Auth: auth, BundleSplitThresholdMB: 10},
 		},
 		Pipeline: models.PipelineConfig{
 			EnabledSteps: []models.StepName{models.StepLocalImport, models.StepDIMP},

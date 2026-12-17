@@ -396,6 +396,30 @@ func (c *SendConfig) validateS3Upload() error {
 	return c.validateAuth()
 }
 
+// IgnoredS3AuthKeys returns the auth keys that are set but that s3_upload does
+// not use. s3_upload sends only a user name with a password to the proxy.
+func (c *SendConfig) IgnoredS3AuthKeys() []string {
+	if c.SendAs != SendModeS3Upload {
+		return nil
+	}
+	var keys []string
+	for _, k := range []struct {
+		name string
+		set  bool
+	}{
+		{"oauth_issuer_uri", c.Auth.OAuthIssuerURI != ""},
+		{"oauth_client_id", c.Auth.OAuthClientID != ""},
+		{"oauth_client_secret", c.Auth.OAuthClientSecret != ""},
+		{"api_key", c.Auth.APIKey != ""},
+		{"api_key_header", c.Auth.APIKeyHeader != ""},
+	} {
+		if k.set {
+			keys = append(keys, k.name)
+		}
+	}
+	return keys
+}
+
 // validateAuth checks that authentication configuration is consistent
 func (c *SendConfig) validateAuth() error {
 	return c.Auth.Validate("send")

@@ -1,6 +1,7 @@
 package services_test
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
 )
@@ -3103,5 +3105,56 @@ jobs_dir: "` + jobsDir + `"
 		path := writeRules(t, validFile)
 		_, err := load(t, "    enrichments_path: \""+path+"\"\n")
 		require.NoError(t, err)
+	})
+}
+
+func TestConfigLoading_WarnsAboutIgnoredS3AuthKeys(t *testing.T) {
+	load := func(t *testing.T, auth string) string {
+		t.Helper()
+		tmpDir := t.TempDir()
+		configFile := filepath.Join(tmpDir, "config.yaml")
+		content := `
+services:
+  send:
+    send_as: s3_upload
+    s3:
+      bucket: b
+      region: eu-central-1
+      access_key_id: id
+      secret_access_key: secret
+` + auth + `
+pipeline:
+  enabled_steps:
+    - local_import
+jobs_dir: "` + filepath.Join(tmpDir, "jobs") + `"
+`
+		require.NoError(t, os.WriteFile(configFile, []byte(content), 0o644))
+
+		var out bytes.Buffer
+		orig := lib.DefaultLogger
+		lib.DefaultLogger = lib.NewLoggerWithWriter(lib.LogLevelInfo, &out)
+		t.Cleanup(func() { lib.DefaultLogger = orig })
+
+		_, err := services.LoadConfig(configFile)
+		require.NoError(t, err)
+		return out.String()
+	}
+
+	t.Run("names the ignored keys", func(t *testing.T) {
+		out := load(t, `    auth:
+      api_key: k
+      api_key_header: x-h
+`)
+		assert.Contains(t, out, "api_key")
+		assert.Contains(t, out, "api_key_header")
+		assert.Contains(t, out, "s3_upload")
+	})
+
+	t.Run("basic auth gives no warning", func(t *testing.T) {
+		out := load(t, `    auth:
+      username: u
+      password: p
+`)
+		assert.NotContains(t, out, "s3_upload")
 	})
 }

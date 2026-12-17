@@ -235,4 +235,4 @@ The API key goes in its own header, not in `Authorization`. Thus you can set it
 together with Basic Auth or OAuth 2.0. Basic Auth and OAuth 2.0 both set
 `Authorization`; use one of them only.
 
-For `s3_upload`, the `auth` block is optional and only used for upstream proxy auth (see [S3 Upload → Authentication](#authentication-1)). The S3 API itself is always authenticated via the keys under `s3.*`. Proxy auth supports `username`/`password` only: in `s3_upload` mode Aether ignores `oauth_*` and `api_key`.
+For `s3_upload`, the `auth` block is optional and only used for upstream proxy auth (see [S3 Upload → Authentication](#authentication-1)). The S3 API itself is always authenticated via the keys under `s3.*`. Proxy auth supports `username`/`password` only: in `s3_upload` mode Aether ignores `oauth_*`, `api_key` and `api_key_header`, and logs a warning at config load that names the ignored keys.

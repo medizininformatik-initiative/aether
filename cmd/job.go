@@ -782,8 +782,8 @@ func resetCompletedStep(job *models.PipelineJob, stepName models.StepName, confi
 }
 
 // newManualStepContext builds the step context. An import step must match the
-// input type of the job and takes the manual HTTP client. Other steps build their
-// own client and ignore ctx.HTTPClient.
+// input type of the job. Each step builds its own HTTP client, so a manual run
+// has the same time limits as a pipeline run.
 func newManualStepContext(job *models.PipelineJob, stepName models.StepName, config *models.ProjectConfig, logger *lib.Logger, lookup *services.LookupFile) (*pipeline.StepContext, error) {
 	ctx := &pipeline.StepContext{
 		Job:          job,
@@ -798,7 +798,6 @@ func newManualStepContext(job *models.PipelineJob, stepName models.StepName, con
 	if err := validateImportStepMatchesInput(job, stepName); err != nil {
 		return nil, err
 	}
-	ctx.HTTPClient = services.NewHTTPClient(30*time.Second, job.Config.Retry, job.Config.TLS, logger)
 	return ctx, nil
 }
 

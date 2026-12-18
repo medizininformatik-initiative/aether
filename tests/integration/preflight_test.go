@@ -870,3 +870,16 @@ func TestPreflightLogLookupReport_LogsNothingForNilFile(t *testing.T) {
 
 	assert.Empty(t, logOutput.String())
 }
+
+func TestPreflightRun_FailsWhenCACertFileIsMissing(t *testing.T) {
+	caPath := filepath.Join(t.TempDir(), "missing-ca.pem")
+	config := preflightFlatteningConfig("", models.StepLocalImport)
+	config.TLS.CACertPath = caPath
+
+	_, err := preflight.Run(preflight.ForStart(config, ""))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "TLS configuration check failed")
+	assert.Contains(t, err.Error(), caPath)
+	assert.Contains(t, err.Error(), "tls.ca_cert_path")
+}

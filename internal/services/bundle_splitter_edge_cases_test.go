@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -783,4 +784,52 @@ func TestPartitionEntries_MultiplePartitions(t *testing.T) {
 		assert.Greater(t, len(partition), 0, "Each partition should have at least 1 entry")
 	}
 	assert.Equal(t, 5, totalEntries, "All entries should be preserved")
+}
+
+func TestReassembleBundle_KeepsTimestampFromDIMP(t *testing.T) {
+	metadata := models.BundleMetadata{
+		ID:        "test-bundle",
+		Type:      "collection",
+		Timestamp: time.Date(2024, 3, 15, 10, 30, 0, 0, time.UTC),
+	}
+	chunks := []map[string]any{
+		{
+			"resourceType": "Bundle",
+			"id":           "test-bundle-chunk-0",
+			"type":         "collection",
+			"timestamp":    "2024-03-15T00:00:00Z",
+			"entry":        []any{map[string]any{"resource": map[string]any{"resourceType": "Patient", "id": "p1"}}},
+		},
+		{
+			"resourceType": "Bundle",
+			"id":           "test-bundle-chunk-1",
+			"type":         "collection",
+			"timestamp":    "2024-03-15T10:30:00Z",
+			"entry":        []any{map[string]any{"resource": map[string]any{"resourceType": "Patient", "id": "p2"}}},
+		},
+	}
+
+	result, err := services.ReassembleBundle(metadata, chunks)
+	require.NoError(t, err)
+	assert.Equal(t, "2024-03-15T00:00:00Z", result.Bundle["timestamp"])
+}
+
+func TestReassembleBundle_OmitsTimestampThatDIMPRemoved(t *testing.T) {
+	metadata := models.BundleMetadata{
+		ID:        "test-bundle",
+		Type:      "collection",
+		Timestamp: time.Date(2024, 3, 15, 10, 30, 0, 0, time.UTC),
+	}
+	chunks := []map[string]any{
+		{
+			"resourceType": "Bundle",
+			"id":           "test-bundle-chunk-0",
+			"type":         "collection",
+			"entry":        []any{map[string]any{"resource": map[string]any{"resourceType": "Patient", "id": "p1"}}},
+		},
+	}
+
+	result, err := services.ReassembleBundle(metadata, chunks)
+	require.NoError(t, err)
+	assert.NotContains(t, result.Bundle, "timestamp")
 }

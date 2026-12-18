@@ -258,7 +258,7 @@ func SplitBundle(bundle map[string]any, thresholdBytes int) (models.SplitResult,
 // Pure function: Takes metadata and pseudonymized chunks, returns reassembled Bundle
 //
 // Process:
-//  1. Create new Bundle with original metadata (id, type, timestamp)
+//  1. Create new Bundle from the first chunk, with the original type
 //  2. Concatenate entries from all chunks in order
 //  3. Set total to final entry count
 //  4. Return complete Bundle as JSON object
@@ -326,11 +326,6 @@ func ReassembleBundle(metadata models.BundleMetadata, pseudonymizedChunks []map[
 
 	// Update Bundle type to match original (chunks use "collection", but original might be different)
 	reassembledBundle["type"] = metadata.Type
-
-	// Add timestamp if present in original (may have been added by DIMP, preserve if present)
-	if !metadata.Timestamp.IsZero() {
-		reassembledBundle["timestamp"] = metadata.Timestamp.Format("2006-01-02T15:04:05Z07:00") // RFC3339
-	}
 
 	// Add total field ONLY for searchset and history bundles (FHIR R4 invariant: "total only when a search or history")
 	// For collection/document bundles, the total field must NOT be present

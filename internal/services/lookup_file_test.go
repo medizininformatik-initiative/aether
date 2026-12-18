@@ -83,20 +83,19 @@ func TestLoadLookupFileKeepsVersionAndDropsTablesOnChildCycle(t *testing.T) {
 	assert.Nil(t, file.Tables)
 }
 
-func TestLoadLookupFileKeepsReportAndNamesElementWhenViewDefinitionCannotBeDecoded(t *testing.T) {
+func TestLoadLookupFileReportsDuplicateKeyInViewDefinitionWithElement(t *testing.T) {
 	path := writeLookupFile(t, wrapProfiles("v4.0.0", `[{"url": "https://example.com/Patient", "resourceType": "Patient", "elements": {
-		"Patient.name": {"viewDefinition": {"forEach": 5, "forEach": "name"}, "children": ["Patient.name.missing"]}
+		"Patient.name": {"viewDefinition": {"forEach": "name", "forEach": "name"}}
 	}}]`))
 
 	file, err := services.LoadLookupFile(path)
 
 	require.Error(t, err)
+	assert.Contains(t, err.Error(), "[duplicate-key]")
 	assert.Contains(t, err.Error(), "Patient.name")
 	assert.Contains(t, err.Error(), "https://example.com/Patient")
 	require.NotNil(t, file)
 	assert.Equal(t, "v4.0.0", file.Version)
-	require.Len(t, file.Warnings, 1)
-	assert.Equal(t, "unresolved-child", file.Warnings[0].Code)
 	assert.Nil(t, file.Tables)
 }
 

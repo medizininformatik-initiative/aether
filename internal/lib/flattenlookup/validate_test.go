@@ -782,3 +782,84 @@ func TestDuplicateKeysOfEveryFailedTableAreReported(t *testing.T) {
 		t.Errorf("expected no tables, got: %v", result.Tables)
 	}
 }
+
+func TestDuplicateKeyWithValidTypesIsReported(t *testing.T) {
+	f := singleFinding(t, `[{"url": "u", "resourceType": "Patient", "resourceType": "Observation", "elements": {}}]`)
+
+	if f.Code != "duplicate-key" || f.Severity != flattenlookup.SeverityError || f.Table != "u" {
+		t.Fatalf("expected duplicate-key error for table u, got: %+v", f)
+	}
+	if !strings.Contains(f.Message, `"resourceType"`) {
+		t.Errorf("expected message to name the key, got: %q", f.Message)
+	}
+}
+
+func TestDuplicateElementsKeyWithValidObjectsIsReported(t *testing.T) {
+	f := singleFinding(t, `[{"url": "u", "resourceType": "Patient",
+	  "elements": {"Patient.name": {"viewDefinition": {"select": []}}},
+	  "elements": {"Patient.gender": {"viewDefinition": {"select": []}}}
+	}]`)
+
+	if f.Code != "duplicate-key" || f.Table != "u" || f.Element != "" {
+		t.Fatalf("expected duplicate-key for table u, got: %+v", f)
+	}
+	if !strings.Contains(f.Message, `"elements"`) {
+		t.Errorf("expected message to name the key, got: %q", f.Message)
+	}
+}
+
+func TestDuplicateElementIDWithValidValuesIsReported(t *testing.T) {
+	f := singleFinding(t, `[{"url": "u", "resourceType": "Patient", "elements": {
+	  "Patient.name": {"viewDefinition": {"select": []}},
+	  "Patient.name": {"viewDefinition": {"select": []}}
+	}}]`)
+
+	if f.Code != "duplicate-key" || f.Table != "u" || f.Element != "Patient.name" {
+		t.Fatalf("expected duplicate-key for element Patient.name, got: %+v", f)
+	}
+}
+
+func TestDuplicateKeyDeepInAnElementIsReported(t *testing.T) {
+	f := singleFinding(t, `[{"url": "u", "resourceType": "Patient", "elements": {
+	  "Patient.name": {"viewDefinition": {"select": [], "select": []}}
+	}}]`)
+
+	if f.Code != "duplicate-key" || f.Table != "u" || f.Element != "Patient.name" {
+		t.Fatalf("expected duplicate-key for element Patient.name, got: %+v", f)
+	}
+	if !strings.Contains(f.Message, `"select"`) {
+		t.Errorf("expected message to name the key, got: %q", f.Message)
+	}
+}
+
+func TestDuplicateEnvelopeKeyWithValidTypesIsReported(t *testing.T) {
+	f := singleFinding(t, `{"version":"v1","version":"v2","profiles":[]}`)
+
+	if f.Code != "duplicate-key" || f.Table != "" {
+		t.Fatalf("expected duplicate-key error without table, got: %+v", f)
+	}
+	if !strings.Contains(f.Message, `"version"`) {
+		t.Errorf("expected message to name the key, got: %q", f.Message)
+	}
+}
+
+func TestDuplicateKeysOfTheEnvelopeAndOfATableAreReportedTogether(t *testing.T) {
+	result := flattenlookup.Validate([]byte(`{"version":"v1","version":"v2","profiles":[
+	  {"url": "u", "url": "u", "resourceType": "Patient", "elements": {}}
+	]}`))
+
+	if len(result.Findings) != 2 {
+		t.Fatalf("expected two findings, got: %v", result.Findings)
+	}
+	if result.Findings[0].Table != "" || result.Findings[1].Table != "u" {
+		t.Errorf("expected envelope finding then table u finding, got: %+v", result.Findings)
+	}
+}
+
+func TestBareArrayTableKeysAreNotEnvelopeKeys(t *testing.T) {
+	f := singleFinding(t, `[{"url": "u", "url": "u", "resourceType": "Patient", "elements": {}}]`)
+
+	if f.Table != "u" {
+		t.Fatalf("expected finding for table u, got: %+v", f)
+	}
+}

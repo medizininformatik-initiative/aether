@@ -118,6 +118,7 @@ type check struct {
 
 // checks lists the checks in the order they run. To add a check, add an entry.
 var checks = []check{
+	{run: checkTLS},
 	{steps: []models.StepName{models.StepFlattening}, run: checkLookupFile},
 	{when: needsCRTDL, run: checkEffectiveCRTDL},
 	{steps: []models.StepName{models.StepFlattening}, when: hasCRTDL, run: checkCRTDLAgainstLookup},
@@ -238,6 +239,18 @@ func checkCRTDLAgainstLookup(s *state) error {
 	return services.CheckCRTDLAgainstLookup(s.crtdl, s.result.Lookup.Tables)
 }
 
+// checkTLS builds the TLS transport that the service checks use. A CA
+// certificate file that is missing or not valid stops the run here, so that no
+// request fails later with an error that does not name the cause.
+func checkTLS(s *state) error {
+	transport, err := services.BuildTLSTransport(s.in.Config.TLS, lib.DefaultLogger)
+	if err != nil {
+		return fmt.Errorf("TLS configuration check failed: %w\n\n%s", err, configAdvice(s.in, "tls.ca_cert_path"))
+	}
+	s.transport = transport
+	return nil
+}
+
 // checkServicesReachable checks the external services that the remaining steps
 // need. The check works on a copy of the config, because the checks of the
 // models package read the enabled steps.
@@ -246,7 +259,6 @@ func checkServicesReachable(s *state) error {
 	config.Pipeline.EnabledSteps = slices.Clone(s.in.Steps)
 
 	fmt.Println("Validating service connectivity...")
-	s.transport, _ = services.BuildTLSTransport(config.TLS, lib.DefaultLogger)
 	if err := config.ValidateServiceConnectivity(s.transport); err != nil {
 		return fmt.Errorf("service connectivity check failed: %w\n\nPlease ensure all required services are running and accessible", err)
 	}

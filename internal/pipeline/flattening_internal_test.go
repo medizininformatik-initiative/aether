@@ -332,3 +332,13 @@ func TestBuildProvenanceIndex(t *testing.T) {
 		assert.Empty(t, buildProvenanceIndex([]map[string]any{}))
 	})
 }
+
+func TestNewCheckedFlattener_FailsWhenCACertFileIsMissing(t *testing.T) {
+	job := &models.PipelineJob{Config: models.DefaultConfig()}
+	job.Config.TLS.CACertPath = "/nonexistent/ca.pem"
+
+	_, err := newCheckedFlattener(job, lib.NewLogger(lib.LogLevelError))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "/nonexistent/ca.pem")
+}

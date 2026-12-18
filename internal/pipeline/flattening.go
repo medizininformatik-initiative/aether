@@ -133,7 +133,10 @@ func prepareGroupViews(crtdl *models.CRTDLDocument, lookupTables []models.Lookup
 // newCheckedFlattener builds the flattener client and checks its health. A
 // flattener that does not answer must fail the step before the stream.
 func newCheckedFlattener(job *models.PipelineJob, logger *lib.Logger) (services.Flattener, error) {
-	flattenerTransport, _ := services.BuildTLSTransport(job.Config.TLS, logger)
+	flattenerTransport, err := services.BuildTLSTransport(job.Config.TLS, logger)
+	if err != nil {
+		return nil, fmt.Errorf("TLS configuration failed: %w", err)
+	}
 	flattenerClient := flattenerFactory(job.Config.Services.Flattening, job.Config.Retry, flattenerTransport, logger)
 	if err := flattenerClient.HealthCheck(); err != nil {
 		return nil, fmt.Errorf("flattener check failed: %w", err)

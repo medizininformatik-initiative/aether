@@ -1070,37 +1070,11 @@ func (c *TORCHClient) waitForFileAvailability(fileURL string) error {
 	return fmt.Errorf("file not available after %d retries: %s", c.config.FileReadyRetries, fileURL)
 }
 
-// checkFileAvailable checks if a file is available via HEAD request.
-// Falls back to Range GET if HEAD returns 403, 404, or 405.
+// checkFileAvailable checks if a file is available with a GET request for the
+// first byte. A server that sends a file without a length, for example with
+// chunked transfer coding, still answers it, and a file that is not ready
+// costs one request. Status 200 or 206 means ready.
 func (c *TORCHClient) checkFileAvailable(fileURL string) (bool, error) {
-	req, err := http.NewRequest("HEAD", fileURL, nil)
-	if err != nil {
-		return false, fmt.Errorf("failed to create HEAD request: %w", err)
-	}
-	if err := c.httpClient.ApplyAuth(req, c.config.EffectiveAuth()); err != nil {
-		return false, fmt.Errorf("failed to add auth header: %w", err)
-	}
-
-	resp, err := c.httpClient.DoOnce(req)
-	if err != nil {
-		return false, err
-	}
-	_ = resp.Body.Close()
-
-	switch resp.StatusCode {
-	case http.StatusOK:
-		return resp.ContentLength > 0, nil
-	case http.StatusForbidden, http.StatusMethodNotAllowed, http.StatusNotFound:
-		// HEAD not supported or file not found — fall back to Range request
-		return c.checkFileAvailableWithRange(fileURL)
-	default:
-		return false, fmt.Errorf("unexpected status %d from HEAD request", resp.StatusCode)
-	}
-}
-
-// checkFileAvailableWithRange checks file availability using a GET with Range header.
-// Accepts 200 or 206 as successful responses.
-func (c *TORCHClient) checkFileAvailableWithRange(fileURL string) (bool, error) {
 	req, err := http.NewRequest("GET", fileURL, nil)
 	if err != nil {
 		return false, fmt.Errorf("failed to create Range GET request: %w", err)
@@ -1116,7 +1090,14 @@ func (c *TORCHClient) checkFileAvailableWithRange(fileURL string) (bool, error) 
 	}
 	_ = resp.Body.Close()
 
-	return resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent, nil
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusPartialContent:
+		return true, nil
+	case http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusRequestedRangeNotSatisfiable:
+		return false, nil
+	default:
+		return false, fmt.Errorf("unexpected status %d from availability check", resp.StatusCode)
+	}
 }
 
 // makeAbsoluteURL converts a TORCH-returned URL to absolute using baseURL.

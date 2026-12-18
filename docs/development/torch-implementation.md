@@ -116,7 +116,7 @@ purely on the async-bulk **HTTP** status the `__status` endpoint returns (see th
                  ▼
    DownloadExtractionFiles([fileURLs], importDir)  internal/services/torch_client.go
      per file:
-       waitForFileAvailability (HEAD, fallback Range GET)
+       waitForFileAvailability (Range GET)
        downloadFile ─► stall-guarded stream ─► {job}/import/<name>.ndjson[.zst]
 ```
 
@@ -268,9 +268,9 @@ inherit `base_url`'s scheme (`prependBaseScheme`).
 - Derive the filename from the URL's base, forcing an `.ndjson` suffix, then add
   the compression extension via `GetCompressedFilename`.
 - **`waitForFileAvailability`** polls the file before downloading (TORCH results
-  are often served through a proxy with eventual consistency). It uses a `HEAD`
-  request, falling back to a `Range: bytes=0-0` GET when the server answers `403`,
-  `404`, or `405`. It retries up to `file_ready_retries` times spaced by
+  are often served through a proxy with eventual consistency). It sends one
+  `Range: bytes=0-0` GET for each round and accepts status `200` or `206`. It does
+  not need a `Content-Length`. It retries up to `file_ready_retries` times spaced by
   `file_ready_interval`; setting `file_ready_retries <= 0` disables the check.
 - **`downloadFile` / `downloadFileOnce`** stream the body with
   `Accept: application/fhir+ndjson` and optional zstd compression on write.

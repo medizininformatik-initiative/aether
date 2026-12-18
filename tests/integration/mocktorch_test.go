@@ -125,8 +125,7 @@ func TestMockTORCH_DisabledTaskAPIIsNotFound(t *testing.T) {
 }
 
 // The completed status response points at an output file, and that file serves
-// NDJSON with an explicit Content-Length, which the download path probes with
-// HEAD.
+// NDJSON, which the download path probes with a ranged GET.
 func TestMockTORCH_OutputIsDownloadable(t *testing.T) {
 	srv := newMock(t, mocktorch.Config{CohortSize: 2, BatchSize: 2, PollsPerBatch: 1})
 	jobID := submitJob(t, srv)
@@ -146,18 +145,20 @@ func TestMockTORCH_OutputIsDownloadable(t *testing.T) {
 	require.Len(t, manifest.Output, 1)
 	assert.Equal(t, "Patient", manifest.Output[0].Type)
 
-	head, err := http.Head(manifest.Output[0].URL)
+	probeReq, err := http.NewRequest(http.MethodGet, manifest.Output[0].URL, nil)
 	require.NoError(t, err)
-	require.NoError(t, head.Body.Close())
-	assert.Equal(t, "application/fhir+ndjson", head.Header.Get("Content-Type"))
-	assert.Positive(t, head.ContentLength)
+	probeReq.Header.Set("Range", "bytes=0-0")
+	probe, err := http.DefaultClient.Do(probeReq)
+	require.NoError(t, err)
+	require.NoError(t, probe.Body.Close())
+	assert.Equal(t, http.StatusPartialContent, probe.StatusCode)
+	assert.Equal(t, "application/fhir+ndjson", probe.Header.Get("Content-Type"))
 
 	body, err := http.Get(manifest.Output[0].URL)
 	require.NoError(t, err)
 	defer func() { _ = body.Body.Close() }()
 	data, err := io.ReadAll(body.Body)
 	require.NoError(t, err)
-	assert.Equal(t, int64(len(data)), head.ContentLength)
 
 	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 	assert.Len(t, lines, 2)

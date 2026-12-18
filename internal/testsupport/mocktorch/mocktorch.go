@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/medizininformatik-initiative/aether/internal/services"
 )
@@ -198,10 +199,8 @@ func (s *Server) handleTask(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleOutput(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/fhir+ndjson")
-	// The download path probes availability with HEAD and requires a positive
-	// Content-Length, so set it explicitly.
-	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(s.output)))
-	_, _ = io.WriteString(w, s.output)
+	// ServeContent answers the ranged availability probe of the download path.
+	http.ServeContent(w, r, "", time.Time{}, strings.NewReader(s.output))
 }
 
 // buildOutput returns the NDJSON body that every output request serves.

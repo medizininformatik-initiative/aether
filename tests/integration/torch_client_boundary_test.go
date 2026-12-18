@@ -70,7 +70,7 @@ func TestTORCHClient_SubmitExtractionWithContent_Status400IsAnError(t *testing.T
 // reports success.
 func TestTORCHClient_DownloadExtractionFiles_Status400IsAnError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead {
+		if r.Header.Get("Range") != "" {
 			w.Header().Set("Content-Length", "36")
 			w.WriteHeader(http.StatusOK)
 			return
@@ -91,18 +91,60 @@ func TestTORCHClient_DownloadExtractionFiles_Status400IsAnError(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(destDir, "Patient.ndjson"))
 }
 
-// A HEAD that answers 200 with a content length of zero describes a file that
-// nginx created but did not fill yet. The file is not ready for download.
-func TestTORCHClient_WaitForFileAvailability_ZeroLengthIsNotAvailable(t *testing.T) {
-	headCount := 0
+// A file that is not ready costs one request for each round, and no request
+// uses the HEAD method.
+func TestTORCHClient_WaitForFileAvailability_NotReadyCostsOneRequestPerRound(t *testing.T) {
+	var requests, heads int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.Method == http.MethodHead {
+			heads++
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	client := newBoundaryTestClient(server.URL, 3, time.Millisecond)
+
+	_, err := client.DownloadExtractionFiles(
+		[]string{server.URL + "/output/Patient.ndjson"}, t.TempDir(), false, false, "")
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "file not available")
+	assert.Equal(t, 3, requests)
+	assert.Zero(t, heads)
+}
+
+// A server can send a file without a length, for example with chunked
+// transfer coding. Such a file is ready.
+func TestTORCHClient_WaitForFileAvailability_FileWithoutLengthIsAvailable(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodHead {
-			headCount++
-			w.Header().Set("Content-Length", "0")
 			w.WriteHeader(http.StatusOK)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		_, _ = w.Write([]byte(`{"resourceType":"Patient","id":"1"}`))
+	}))
+	defer server.Close()
+
+	client := newBoundaryTestClient(server.URL, 1, time.Millisecond)
+
+	files, err := client.DownloadExtractionFiles(
+		[]string{server.URL + "/output/Patient.ndjson"}, t.TempDir(), false, false, "")
+
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+}
+
+// A ranged request for a file that nginx created but did not fill yet gets
+// status 416. The file is not ready for download.
+func TestTORCHClient_WaitForFileAvailability_EmptyFileIsNotAvailable(t *testing.T) {
+	var requests int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 	}))
 	defer server.Close()
 
@@ -113,14 +155,14 @@ func TestTORCHClient_WaitForFileAvailability_ZeroLengthIsNotAvailable(t *testing
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "file not available")
-	assert.Equal(t, 2, headCount, "every retry must re-check the empty file")
+	assert.Equal(t, 2, requests, "every retry must re-check the empty file")
 }
 
 // The spinner counts the files from one, not from zero, and marks a completed
 // download with the success marker.
 func TestTORCHClient_DownloadExtractionFiles_ProgressCountsFilesFromOne(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead {
+		if r.Header.Get("Range") != "" {
 			w.Header().Set("Content-Length", "36")
 			w.WriteHeader(http.StatusOK)
 			return
@@ -146,7 +188,7 @@ func TestTORCHClient_DownloadExtractionFiles_ProgressCountsFilesFromOne(t *testi
 // A download that fails must stop the spinner with the failure marker.
 func TestTORCHClient_DownloadExtractionFiles_ProgressShowsFailureMarker(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead {
+		if r.Header.Get("Range") != "" {
 			w.Header().Set("Content-Length", "36")
 			w.WriteHeader(http.StatusOK)
 			return
@@ -173,7 +215,7 @@ func TestTORCHClient_DownloadExtractionFiles_ProgressShowsFailureMarker(t *testi
 func TestTORCHClient_DownloadFile_StopsAfterMaxAttempts(t *testing.T) {
 	var gets int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead {
+		if r.Header.Get("Range") != "" {
 			w.Header().Set("Content-Length", "36")
 			w.WriteHeader(http.StatusOK)
 			return
@@ -204,8 +246,7 @@ func TestTORCHClient_DownloadFile_StopsAfterMaxAttempts(t *testing.T) {
 // The availability loop waits between checks, but not after the last one.
 func TestTORCHClient_WaitForFileAvailability_DoesNotWaitAfterLastCheck(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Length", "0")
-		w.WriteHeader(http.StatusOK)
+		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer server.Close()
 
@@ -225,16 +266,15 @@ func TestTORCHClient_WaitForFileAvailability_DoesNotWaitAfterLastCheck(t *testin
 // check runs at once and a file that needs time to appear is never found.
 func TestTORCHClient_WaitForFileAvailability_WaitsBeforeTheNextCheck(t *testing.T) {
 	start := time.Now()
-	var heads int32
+	var probes int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead {
-			atomic.AddInt32(&heads, 1)
+		if r.Header.Get("Range") != "" {
+			atomic.AddInt32(&probes, 1)
 			if time.Since(start) < 300*time.Millisecond {
-				w.Header().Set("Content-Length", "0")
+				w.WriteHeader(http.StatusNotFound)
 			} else {
-				w.Header().Set("Content-Length", "36")
+				w.WriteHeader(http.StatusPartialContent)
 			}
-			w.WriteHeader(http.StatusOK)
 			return
 		}
 		_, _ = w.Write([]byte(`{"resourceType":"Patient","id":"1"}`))
@@ -248,7 +288,7 @@ func TestTORCHClient_WaitForFileAvailability_WaitsBeforeTheNextCheck(t *testing.
 
 	require.NoError(t, err)
 	require.Len(t, files, 1)
-	assert.Equal(t, int32(3), atomic.LoadInt32(&heads),
+	assert.Equal(t, int32(3), atomic.LoadInt32(&probes),
 		"the checks fall at 0ms, 200ms and 400ms, and the file appears at 300ms")
 }
 
@@ -262,7 +302,7 @@ func TestTORCHClient_DownloadFile_ReportsWriteErrorFromClose(t *testing.T) {
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead {
+		if r.Header.Get("Range") != "" {
 			w.Header().Set("Content-Length", "36")
 			w.WriteHeader(http.StatusOK)
 			return
@@ -290,7 +330,7 @@ func TestTORCHClient_DownloadFile_ReportsWriteErrorFromClose(t *testing.T) {
 // pipeline then continues with data that it never downloaded.
 func TestTORCHClient_DownloadFile_ZeroMaxAttemptsIsNotASilentSuccess(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead {
+		if r.Header.Get("Range") != "" {
 			w.Header().Set("Content-Length", "36")
 			w.WriteHeader(http.StatusOK)
 			return
@@ -323,7 +363,7 @@ func TestTORCHClient_DownloadFile_KeepsCloseErrorAfterCopyError(t *testing.T) {
 	payload := bytes.Repeat([]byte(`{"resourceType":"Patient","id":"1"}`+"\n"), 30000)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead {
+		if r.Header.Get("Range") != "" {
 			w.Header().Set("Content-Length", "36")
 			w.WriteHeader(http.StatusOK)
 			return
@@ -350,7 +390,7 @@ func TestTORCHClient_DownloadFile_KeepsCloseErrorAfterCopyError(t *testing.T) {
 // long import sees the same numbers as the progress output.
 func TestTORCHClient_DownloadExtractionFiles_LogCountsFilesFromOne(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead {
+		if r.Header.Get("Range") != "" {
 			w.Header().Set("Content-Length", "36")
 			w.WriteHeader(http.StatusOK)
 			return
@@ -376,7 +416,7 @@ func TestTORCHClient_DownloadExtractionFiles_LogCountsFilesFromOne(t *testing.T)
 // operator can match to the configured attempt count.
 func TestTORCHClient_DownloadFile_LogCountsAttemptsFromOne(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead {
+		if r.Header.Get("Range") != "" {
 			w.Header().Set("Content-Length", "36")
 			w.WriteHeader(http.StatusOK)
 			return

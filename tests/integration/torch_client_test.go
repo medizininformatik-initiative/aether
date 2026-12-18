@@ -1163,9 +1163,8 @@ func TestTORCHClient_WaitForFileAvailability_ImmediateSuccess(t *testing.T) {
 	ndjsonContent := `{"resourceType":"Patient","id":"1"}`
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "HEAD" {
-			w.Header().Set("Content-Length", "36")
-			w.WriteHeader(http.StatusOK)
+		if r.Header.Get("Range") != "" {
+			w.WriteHeader(http.StatusPartialContent)
 			return
 		}
 		// GET for actual download
@@ -1196,28 +1195,20 @@ func TestTORCHClient_WaitForFileAvailability_ImmediateSuccess(t *testing.T) {
 }
 
 func TestTORCHClient_WaitForFileAvailability_RetryThenSuccess(t *testing.T) {
-	headCount := 0
+	probeCount := 0
 	ndjsonContent := `{"resourceType":"Patient","id":"1"}`
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "HEAD" {
-			headCount++
-			if headCount <= 2 {
-				// First 2 HEAD requests return 404
+		if r.Header.Get("Range") != "" {
+			probeCount++
+			if probeCount <= 2 {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
-			// Third HEAD request succeeds
-			w.Header().Set("Content-Length", "36")
-			w.WriteHeader(http.StatusOK)
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte("{"))
 			return
 		}
-		if r.Method == "GET" && r.Header.Get("Range") != "" {
-			// Range fallback for 404 from HEAD
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		// GET for actual download
 		w.Header().Set("Content-Type", "application/fhir+ndjson")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(ndjsonContent))
@@ -1241,16 +1232,11 @@ func TestTORCHClient_WaitForFileAvailability_RetryThenSuccess(t *testing.T) {
 
 	assert.NoError(t, err)
 	require.Len(t, files, 1)
-	assert.Equal(t, 3, headCount, "Should have made 3 HEAD requests (2 failures + 1 success)")
+	assert.Equal(t, 3, probeCount, "Should have made 3 probes (2 failures + 1 success)")
 }
 
 func TestTORCHClient_WaitForFileAvailability_Timeout(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "HEAD" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		// Range fallback also returns not found
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer server.Close()
@@ -1274,52 +1260,6 @@ func TestTORCHClient_WaitForFileAvailability_Timeout(t *testing.T) {
 	assert.Contains(t, err.Error(), "file not available")
 }
 
-func TestTORCHClient_WaitForFileAvailability_RangeFallback(t *testing.T) {
-	ndjsonContent := `{"resourceType":"Patient","id":"1"}`
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "HEAD" {
-			// HEAD not allowed — triggers Range fallback
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-		if r.Method == "GET" && r.Header.Get("Range") != "" {
-			// Range GET succeeds with 206
-			w.WriteHeader(http.StatusPartialContent)
-			_, _ = w.Write([]byte("{"))
-			return
-		}
-		// Full GET for download
-		w.Header().Set("Content-Type", "application/fhir+ndjson")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(ndjsonContent))
-	}))
-	defer server.Close()
-
-	logger := lib.NewLogger(lib.LogLevelDebug)
-	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 3, InitialBackoffMs: 100, MaxBackoffMs: 1000}, models.TLSConfig{}, logger)
-	torchConfig := models.TORCHConfig{
-		BaseURL:           server.URL,
-		Auth:              models.AuthConfig{Username: "testuser", Password: "testpass"},
-		FileReadyRetries:  1,
-		FileReadyInterval: 10 * time.Millisecond,
-	}
-
-	tempDir := t.TempDir()
-	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-
-	fileURLs := []string{server.URL + "/output/Patient.ndjson"}
-	files, err := client.DownloadExtractionFiles(fileURLs, tempDir, false, false, "")
-
-	assert.NoError(t, err)
-	require.Len(t, files, 1)
-}
-
-// =============================================
-// Compression Tests for TORCH Client
-// =============================================
-
-// TestTORCHClient_DownloadExtractionFiles_WithCompression verifies download with compression enabled
 func TestTORCHClient_DownloadExtractionFiles_WithCompression(t *testing.T) {
 	ndjsonContent := `{"resourceType":"Patient","id":"1"}
 {"resourceType":"Patient","id":"2"}
@@ -2086,7 +2026,7 @@ func TestTORCHClient_DownloadExtractionFiles_AvailabilityCheckAuthError(t *testi
 	tokenServer := oauthTokenServer(http.StatusInternalServerError)
 	defer tokenServer.Close()
 
-	// FileReadyRetries=1 runs the HEAD availability check, whose auth fails first.
+	// FileReadyRetries=1 runs the availability check, whose auth fails first.
 	client := torchOAuthClient(tokenServer.URL, func(c *models.TORCHConfig) { c.FileReadyRetries = 1 })
 
 	_, err := client.DownloadExtractionFiles(
@@ -2113,21 +2053,14 @@ func TestTORCHClient_DownloadExtractionFiles_DownloadAuthError(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to add auth header")
 }
 
-func TestTORCHClient_DownloadExtractionFiles_RangeCheckAuthError(t *testing.T) {
+func TestTORCHClient_DownloadExtractionFiles_AuthErrorAfterAvailabilityCheck(t *testing.T) {
 	services.ClearOAuth2TokenCache()
 	defer services.ClearOAuth2TokenCache()
 
-	// The HEAD check's token fetch succeeds; the Range fallback's fetch fails.
 	tokenServer := oauthTokenServer(http.StatusOK, http.StatusInternalServerError)
 	defer tokenServer.Close()
 
-	// File server rejects HEAD with 405 so checkFileAvailable falls back to a
-	// Range GET, whose auth application then fails.
-	fileServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead {
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
+	fileServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer fileServer.Close()
@@ -2140,13 +2073,11 @@ func TestTORCHClient_DownloadExtractionFiles_RangeCheckAuthError(t *testing.T) {
 	require.Error(t, err)
 }
 
-// The Range-fallback availability check (used when HEAD is unsupported) succeeds
-// and the file downloads: HEAD -> 405, a ranged GET -> 206, a full GET -> 200.
+// The availability check succeeds and the file downloads: a ranged GET -> 206,
+// a full GET -> 200.
 func TestTORCHClient_DownloadExtractionFiles_RangeCheckAvailable(t *testing.T) {
 	fileServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodHead:
-			w.WriteHeader(http.StatusMethodNotAllowed)
 		case r.Header.Get("Range") != "":
 			w.WriteHeader(http.StatusPartialContent)
 			_, _ = w.Write([]byte("x"))

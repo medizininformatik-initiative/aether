@@ -93,23 +93,33 @@ func decodeFailure(err error, version string) *Result {
 }
 
 // decodeAfterSchema decodes a document that passed the schema. It returns a
-// result instead of the tables when the decoder fails.
+// result instead of the tables when a key occurs more than one time or when
+// the decoder fails. The schema sees only the last value of a duplicate key,
+// so a duplicate key is an error even when all its values are valid.
 func decodeAfterSchema(data []byte, doc any) ([]Table, string, *Result) {
+	var findings []Finding
+	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
+		findings = envelopeDuplicateKeys(data)
+	}
 	profiles, version, err := Unwrap(data)
 	if err != nil {
 		// Unwrap returns no version on failure. The parsed document holds
 		// the version that the schema accepted.
 		obj, _ := doc.(map[string]any)
 		version, _ = obj["version"].(string)
-		if findings := envelopeDuplicateKeys(data); len(findings) != 0 {
+		if findings != nil {
 			return nil, version, &Result{Findings: findings, Version: version}
 		}
 		return nil, version, decodeFailure(err, version)
 	}
-	tables, findings, err := decodeTables(profiles)
+	tables, tableFindings, err := decodeTables(profiles)
 	if err != nil {
+		if findings != nil {
+			return nil, version, &Result{Findings: findings, Version: version}
+		}
 		return nil, version, decodeFailure(err, version)
 	}
+	findings = append(findings, tableFindings...)
 	if findings != nil {
 		return nil, version, &Result{Findings: findings, Version: version}
 	}
@@ -144,9 +154,6 @@ func Validate(data []byte, opts ...Option) *Result {
 			Message:  err.Error(),
 		}}}
 	}
-	// The schema sees the last value of a duplicate key, but the decoder
-	// fails on the first value that has a wrong type. A decode failure after
-	// the schema pass is therefore reported as a duplicate key.
 	tables, version, failure := decodeAfterSchema(data, doc)
 	if failure != nil {
 		return failure

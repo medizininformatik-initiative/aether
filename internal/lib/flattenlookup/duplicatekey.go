@@ -7,8 +7,8 @@ import (
 )
 
 // decodeTables decodes each table on its own, so that a decode failure maps
-// to the table that causes it. It returns findings instead of tables when the
-// failed tables have duplicate keys.
+// to the table that causes it. It returns findings instead of tables when a
+// table has duplicate keys.
 func decodeTables(profiles json.RawMessage) ([]Table, []Finding, error) {
 	var raw []json.RawMessage
 	if err := json.Unmarshal(profiles, &raw); err != nil {
@@ -17,12 +17,10 @@ func decodeTables(profiles json.RawMessage) ([]Table, []Finding, error) {
 	tables := make([]Table, len(raw))
 	var findings []Finding
 	for i, item := range raw {
-		if err := json.Unmarshal(item, &tables[i]); err != nil {
-			tableFindings := tableDuplicateKeys(item)
-			if len(tableFindings) == 0 {
-				return nil, nil, err
-			}
-			findings = append(findings, tableFindings...)
+		tableFindings := tableDuplicateKeys(item)
+		findings = append(findings, tableFindings...)
+		if err := json.Unmarshal(item, &tables[i]); err != nil && len(tableFindings) == 0 {
+			return nil, nil, err
 		}
 	}
 	if findings != nil {
@@ -32,7 +30,7 @@ func decodeTables(profiles json.RawMessage) ([]Table, []Finding, error) {
 }
 
 // tableDuplicateKeys reports each key that occurs more than one time in a
-// table, in its elements object or in one of its elements.
+// table, at any level.
 func tableDuplicateKeys(item json.RawMessage) []Finding {
 	// A generic decode keeps the last value of a duplicate key, which is the
 	// value the schema accepted.
@@ -53,10 +51,8 @@ func tableDuplicateKeys(item json.RawMessage) []Finding {
 		case len(path) == 1 && path[0] == "elements":
 			finding.Element = key
 			finding.Message = `the element ID occurs more than one time in "elements"; keep only one value`
-		case len(path) == 2 && path[0] == "elements":
+		case len(path) >= 2 && path[0] == "elements":
 			finding.Element = path[1]
-		default:
-			return
 		}
 		findings = append(findings, finding)
 	})

@@ -74,9 +74,7 @@ func parseLookupFile(data []byte) (*LookupFile, error) {
 	return file, nil
 }
 
-// toModelTables decodes the view definition of each element. The schema sees
-// the last value of a duplicate key, but the decoder fails on the first value
-// that has a wrong type, so a schema-valid file can fail here.
+// toModelTables decodes the view definition of each element.
 func toModelTables(tables []flattenlookup.Table) ([]models.LookupTable, error) {
 	result := make([]models.LookupTable, 0, len(tables))
 	for _, table := range tables {

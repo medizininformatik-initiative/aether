@@ -480,10 +480,8 @@ func (c *TORCHClient) PollExtractionStatus(extractionURL string, showProgress bo
 
 	var lastDiagnostics string
 	var lastProgressKey string
-	// An empty jobID means the Task API is out of reach, either because the
-	// status URL carries no id or because the server answered that it has no
-	// usable Task. Either way, stop asking.
 	jobID := JobIDFromStatusURL(extractionURL)
+	taskAPISupported := jobID != ""
 
 	for {
 		// Check timeout
@@ -544,11 +542,8 @@ func (c *TORCHClient) PollExtractionStatus(extractionURL string, showProgress bo
 		// OperationOutcome diagnostics for servers without the progress
 		// extension. Report only when the value changed.
 		var progress *TORCHProgress
-		if jobID != "" {
-			supported := false
-			if progress, supported = c.fetchJobProgressChecked(jobID); !supported {
-				jobID = ""
-			}
+		if taskAPISupported {
+			progress, taskAPISupported = c.fetchJobProgressChecked(jobID)
 		}
 		switch {
 		case progress != nil:

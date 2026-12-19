@@ -491,3 +491,42 @@ func TestTORCHClient_PollExtractionStatus_WithTerminalProgress(t *testing.T) {
 	require.Len(t, reported, 1)
 	assert.Equal(t, "1/2 batches (50/100 patients)", reported[0].Summary())
 }
+
+func TestTORCHClient_PollExtractionStatus_ProgressSurvivesOneFailedRequest(t *testing.T) {
+	const jobID = "abc123"
+
+	var pollCount, taskRequests int
+	var reported []services.TORCHProgress
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/fhir/__status/" + jobID:
+			pollCount++
+			if pollCount < 4 {
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"requiresAccessToken":false,"output":[{"type":"Patient","url":"/output/f1.ndjson"}]}`))
+		case "/fhir/Task/" + jobID:
+			taskRequests++
+			if taskRequests == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/fhir+json")
+			_, _ = w.Write([]byte(taskWithProgressJSON))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	client := newProgressTestClient(t, server.URL)
+	client.SetProgressHandler(func(p services.TORCHProgress) { reported = append(reported, p) })
+
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/"+jobID, false)
+
+	require.NoError(t, err)
+	assert.Equal(t, 3, taskRequests, "a 503 must not stop the Task requests")
+	assert.NotEmpty(t, reported)
+}

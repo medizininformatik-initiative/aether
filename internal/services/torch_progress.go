@@ -238,9 +238,10 @@ func (c *TORCHClient) ExtractionStatus(ctx context.Context, jobID string) (strin
 const torchJobStatusSystem = "https://medizininformatik-initiative.de/torch/job-status"
 
 // fetchJobProgressChecked fetches progress and also reports whether the Task
-// API is usable. `supported == false` (non-200, or a body that is not a Task)
-// tells the poll loop to stop asking; a transport error or a Task without the
-// extension keeps `supported == true` so a later poll asks again.
+// API is usable. `supported == false` (status 404, 405 or 501, a body that is
+// not a Task, or a request that cannot be built) tells the poll loop to stop
+// asking. Each other failure keeps `supported == true`, so a later poll asks
+// again.
 func (c *TORCHClient) fetchJobProgressChecked(jobID string) (progress *TORCHProgress, supported bool) {
 	req, err := http.NewRequest("GET", c.taskURL(jobID), nil)
 	if err != nil {
@@ -249,7 +250,7 @@ func (c *TORCHClient) fetchJobProgressChecked(jobID string) (progress *TORCHProg
 	}
 	if err := c.httpClient.ApplyAuth(req, c.config.EffectiveAuth()); err != nil {
 		c.logger.Debug("TORCH progress auth failed", "error", err)
-		return nil, false
+		return nil, true
 	}
 	req.Header.Set("Accept", "application/json")
 
@@ -262,7 +263,7 @@ func (c *TORCHClient) fetchJobProgressChecked(jobID string) (progress *TORCHProg
 
 	if resp.StatusCode != http.StatusOK {
 		c.logger.Debug("TORCH progress fetch returned non-OK status", "status_code", resp.StatusCode)
-		return nil, false
+		return nil, !taskAPIMissingStatus(resp.StatusCode)
 	}
 
 	body, err := io.ReadAll(resp.Body)
@@ -272,6 +273,14 @@ func (c *TORCHClient) fetchJobProgressChecked(jobID string) (progress *TORCHProg
 	}
 
 	return parseTaskProgress(body)
+}
+
+func taskAPIMissingStatus(status int) bool {
+	switch status {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return true
+	}
+	return false
 }
 
 // parseTaskProgress extracts TORCHProgress from a FHIR Task resource body.

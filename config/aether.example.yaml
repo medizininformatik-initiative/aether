@@ -129,11 +129,11 @@ services:
     #       group_name: "Patient"
     #     attributes_to_add:
     #       - attribute_ref: "Patient.identifier:PseudonymisierterIdentifier"
-    #         must_have: true
+    #         must_have: false
     #   - group_reference: "https://www.medizininformatik-initiative.de/fhir/core/modul-fall/StructureDefinition/KontaktGesundheitseinrichtung"
     #     attributes_to_add:
     #       - attribute_ref: "Encounter.identifier:Aufnahmenummer"
-    #         must_have: true
+    #         must_have: false
 
   # Flattening Service (optional)
   # fhir-flattener transforms FHIR NDJSON data into CSV files using ViewDefinitions

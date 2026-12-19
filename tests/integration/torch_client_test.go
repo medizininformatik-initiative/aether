@@ -557,10 +557,55 @@ func TestTORCHClient_PollExtractionStatus_EmptyOutput(t *testing.T) {
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
 	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
 
-	// Should return error with helpful message
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "TORCH extraction completed successfully but found no matching data")
-	assert.Contains(t, err.Error(), "CRTDL query criteria matched no resources")
+	require.NoError(t, err)
+	assert.Empty(t, urls)
+}
+
+func TestTORCHClient_PollExtractionStatus_EmptyFHIRParametersGivesNoURLs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"resourceType": "Parameters", "parameter": []any{}})
+	}))
+	defer server.Close()
+
+	logger := lib.NewLogger(lib.LogLevelError)
+	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1, InitialBackoffMs: 10, MaxBackoffMs: 10}, models.TLSConfig{}, logger)
+	client := services.NewTORCHClient(models.TORCHConfig{
+		BaseURL:            server.URL,
+		ExtractionTimeout:  time.Minute,
+		PollingInterval:    10 * time.Millisecond,
+		MaxPollingInterval: 50 * time.Millisecond,
+	}, httpClient, logger)
+
+	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+
+	require.NoError(t, err)
+	assert.Empty(t, urls)
+}
+
+func TestTORCHClient_PollExtractionStatus_EmptyOutputWithErrorsFails(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"output": []any{},
+			"error":  []any{map[string]any{"type": "OperationOutcome", "url": "http://torch/err.ndjson"}},
+		})
+	}))
+	defer server.Close()
+
+	logger := lib.NewLogger(lib.LogLevelError)
+	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1, InitialBackoffMs: 10, MaxBackoffMs: 10}, models.TLSConfig{}, logger)
+	client := services.NewTORCHClient(models.TORCHConfig{
+		BaseURL:            server.URL,
+		ExtractionTimeout:  time.Minute,
+		PollingInterval:    10 * time.Millisecond,
+		MaxPollingInterval: 50 * time.Millisecond,
+	}, httpClient, logger)
+
+	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "reported errors")
 	assert.Nil(t, urls)
 }
 

@@ -937,69 +937,40 @@ func (c *TORCHClient) encodeCRTDLToBase64(crtdlPath string) (string, error) {
 	return encoded, nil
 }
 
-// parseExtractionResult parses TORCH response and extracts file URLs
-// Supports both FHIR Parameters format and TORCH's simplified format
+// extractionBody holds the fields of both result formats. A manifest has an
+// optional "output" field, so one decode finds the format.
+type extractionBody struct {
+	ResourceType string                 `json:"resourceType"`
+	Parameter    []TORCHResultParameter `json:"parameter"`
+	Output       *[]TORCHSimpleOutput   `json:"output"`
+	Error        []json.RawMessage      `json:"error"`
+}
+
+// parseExtractionResult extracts the file URLs from a FHIR Parameters result
+// or a manifest. An empty result gives no URLs and no error in both formats.
+// A manifest with entries in "error" gives an error.
 func (c *TORCHClient) parseExtractionResult(responseBody []byte) ([]string, error) {
-	// Log the raw response for debugging
 	c.logger.Debug("Parsing TORCH extraction result", "body_length", len(responseBody))
 
 	if len(responseBody) == 0 {
 		return nil, fmt.Errorf("empty response body from TORCH server")
 	}
 
-	// First, check which format we're dealing with by looking for distinctive fields
-	// Try parsing as FHIR Parameters format first (documented format)
-	var fhirResult TORCHExtractionResult
-	if err := json.Unmarshal(responseBody, &fhirResult); err == nil && fhirResult.ResourceType == "Parameters" {
-		c.logger.Debug("Parsed FHIR Parameters format response")
-		return c.extractURLsFromFHIRFormat(fhirResult), nil
+	var body extractionBody
+	if err := json.Unmarshal(responseBody, &body); err != nil {
+		return nil, fmt.Errorf("failed to parse extraction result (invalid JSON): %w. Response body: %s", err, c.manifestText(responseBody))
 	}
 
-	// Try parsing as simplified TORCH format (actual format used by server)
-	var simpleResult TORCHSimpleResponse
-	if err := json.Unmarshal(responseBody, &simpleResult); err == nil {
-		// Check if this looks like TORCH simple format by verifying it has the expected structure
-		// We need to distinguish between actual TORCH simple format and random JSON that happens to parse
-		var rawMap map[string]interface{}
-		_ = json.Unmarshal(responseBody, &rawMap)
-
-		// TORCH simple format should have "output" field at minimum
-		if _, hasOutput := rawMap["output"]; hasOutput {
-			// Valid TORCH simple format response - check if it has data
-			if len(simpleResult.Output) > 0 {
-				c.logger.Debug("Parsed TORCH simple format response", "file_count", len(simpleResult.Output))
-				return c.extractURLsFromSimpleFormat(simpleResult), nil
-			}
-
-			// TORCH processed request but found no data - this is the actual error
-			// Try to parse error details if available
-			var detailedError struct {
-				Error []map[string]interface{} `json:"error"`
-			}
-			_ = json.Unmarshal(responseBody, &detailedError)
-
-			if len(detailedError.Error) > 0 {
-				// TORCH reported specific errors
-				return nil, fmt.Errorf("TORCH extraction completed but found no data (errors reported). Check CRTDL query criteria. Error details: %v", detailedError.Error)
-			}
-
-			// No output and no error - likely CRTDL matched no resources
-			return nil, fmt.Errorf("TORCH extraction completed successfully but found no matching data. This usually means:\n" +
-				"  1. The CRTDL query criteria matched no resources in the source system\n" +
-				"  2. The time period specified in the CRTDL is outside available data range\n" +
-				"  3. The patient/cohort identifiers in the CRTDL don't exist\n" +
-				"Check your CRTDL file and verify the query parameters match available data in TORCH")
+	switch {
+	case body.ResourceType == "Parameters":
+		return c.extractURLsFromFHIRFormat(TORCHExtractionResult{ResourceType: body.ResourceType, Parameter: body.Parameter}), nil
+	case body.Output != nil:
+		if len(body.Error) > 0 {
+			return nil, fmt.Errorf("TORCH extraction completed with %d reported errors. Error details: %s", len(body.Error), c.manifestText(responseBody))
 		}
+		return c.extractURLsFromSimpleFormat(TORCHSimpleResponse{Output: *body.Output}), nil
 	}
 
-	// Invalid JSON or neither format matched
-	var jsonErr error
-	if err := json.Unmarshal(responseBody, &map[string]interface{}{}); err != nil {
-		jsonErr = err
-		return nil, fmt.Errorf("failed to parse extraction result (invalid JSON): %w. Response body: %s", jsonErr, c.manifestText(responseBody))
-	}
-
-	// Valid JSON but unexpected format
 	return nil, fmt.Errorf("unexpected response format (expected FHIR Parameters or TORCH simple format). Response body: %s", c.manifestText(responseBody))
 }
 

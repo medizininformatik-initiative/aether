@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -99,14 +100,54 @@ func TestRunPipelineStart_RequiresLocalImportDirectory(t *testing.T) {
 	assert.Contains(t, err.Error(), "local_import step enabled but no directory specified")
 }
 
-func TestRunPipelineStart_RequiresAllowFlagForHTTPImport(t *testing.T) {
+func TestValidateStartSources_AcceptsHTTPImportWithoutFlag(t *testing.T) {
 	startFlags(t, "", "", false)
-	configPath, _ := writeStartConfig(t, "pipeline:\n  enabled_steps:\n    - http_import\n")
+	config := models.DefaultConfig()
+	config.Pipeline.EnabledSteps = []models.StepName{models.StepHttpImport}
 
-	err := runPipelineStart(pipelineStartCmd, []string{configPath, startCRTDLFixture, "http://example.org/data"})
+	assert.NoError(t, validateStartSources(&config, "http://example.org/data"))
+}
 
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--allow-http-crtdl")
+func TestWarnHTTPImport_WarnsEachTimeHTTPImportIsEnabled(t *testing.T) {
+	startFlags(t, "", "", false)
+	config := models.DefaultConfig()
+	config.Pipeline.EnabledSteps = []models.StepName{models.StepHttpImport}
+	var out bytes.Buffer
+
+	warnHTTPImport(&out, &config)
+
+	assert.Contains(t, out.String(), "Warning: the data from the HTTP endpoint possibly does not agree with the CRTDL.")
+	assert.NotContains(t, out.String(), "deprecated")
+}
+
+func TestWarnHTTPImport_SaysFlagIsDeprecated(t *testing.T) {
+	startFlags(t, "", "", true)
+	config := models.DefaultConfig()
+	config.Pipeline.EnabledSteps = []models.StepName{models.StepHttpImport}
+	var out bytes.Buffer
+
+	warnHTTPImport(&out, &config)
+
+	assert.Contains(t, out.String(), "Warning: the data from the HTTP endpoint possibly does not agree with the CRTDL.")
+	assert.Contains(t, out.String(), "--allow-http-crtdl is deprecated and has no effect")
+}
+
+func TestWarnHTTPImport_IsSilentWithoutHTTPImport(t *testing.T) {
+	startFlags(t, "", "", true)
+	config := models.DefaultConfig()
+	config.Pipeline.EnabledSteps = []models.StepName{models.StepLocalImport}
+	var out bytes.Buffer
+
+	warnHTTPImport(&out, &config)
+
+	assert.Empty(t, out.String())
+}
+
+func TestPipelineStartCmd_HidesAllowHTTPCRTDLFlag(t *testing.T) {
+	flag := pipelineStartCmd.Flags().Lookup("allow-http-crtdl")
+
+	require.NotNil(t, flag)
+	assert.True(t, flag.Hidden)
 }
 
 func TestRunPipelineStart_CompletesLocalImportFromDirFlag(t *testing.T) {

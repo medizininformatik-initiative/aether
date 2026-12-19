@@ -68,10 +68,7 @@ func TestEnrichCRTDL_AddAttributesToExistingGroup(t *testing.T) {
 	// Verify new attribute was added
 	newAttr := findAttributeByRef(patientGroup.Attributes, "Patient.identifier:PseudonymisierterIdentifier")
 	require.NotNil(t, newAttr, "new attribute should exist")
-	// Enrichment attributes always have mustHave=false to avoid filtering out
-	// resources that don't have the enriched attribute (e.g., when test data
-	// doesn't have the specific identifier slice)
-	assert.False(t, newAttr.MustHave, "new enrichment attribute should have mustHave=false")
+	assert.True(t, newAttr.MustHave, "new enrichment attribute should keep mustHave=true")
 }
 
 func TestEnrichCRTDL_UpdateExistingAttribute_MustHave(t *testing.T) {
@@ -413,8 +410,8 @@ func TestCreateNewGroup_BasicCreation(t *testing.T) {
 	assert.Equal(t, "https://www.example.org/fhir/StructureDefinition/TestResource", result.GroupReference)
 	assert.Len(t, result.Attributes, 2)
 	assert.Equal(t, "TestResource.id", result.Attributes[0].AttributeRef)
-	// Enrichment attributes always have mustHave=false regardless of config
-	assert.False(t, result.Attributes[0].MustHave, "enrichment attributes should have mustHave=false")
+	assert.True(t, result.Attributes[0].MustHave, "mustHave=true should be kept")
+	assert.False(t, result.Attributes[1].MustHave, "mustHave=false should be kept")
 }
 
 // --- AddAttributesToGroup Tests ---
@@ -438,8 +435,7 @@ func TestAddAttributesToGroup_AddNew(t *testing.T) {
 	assert.Len(t, result.Attributes, 2)
 	newAttr := findAttributeByRef(result.Attributes, "Test.new")
 	require.NotNil(t, newAttr)
-	// Enrichment attributes always have mustHave=false regardless of config
-	assert.False(t, newAttr.MustHave, "enrichment attributes should have mustHave=false")
+	assert.True(t, newAttr.MustHave, "mustHave=true should be kept")
 }
 
 func TestAddAttributesToGroup_UpdateExisting(t *testing.T) {
@@ -462,34 +458,14 @@ func TestAddAttributesToGroup_UpdateExisting(t *testing.T) {
 	assert.True(t, result.Attributes[0].MustHave, "mustHave should be updated")
 }
 
-// TestAddAttributesToGroup_EnrichmentAttributesAlwaysMustHaveFalse verifies that
-// new enrichment attributes always have mustHave=false regardless of config.
-// This is critical because mustHave=true would filter out resources that don't have
-// the enriched attribute (e.g., when test data doesn't have the specific identifier
-// slice like Patient.identifier:PseudonymisierterIdentifier).
-func TestAddAttributesToGroup_EnrichmentAttributesAlwaysMustHaveFalse(t *testing.T) {
-	group := models.AttributeGroup{
-		ID:             "test-group",
-		Name:           "Test",
-		GroupReference: "https://example.org/Test",
-		Attributes: []models.Attribute{
-			{AttributeRef: "Test.existing", MustHave: false},
-		},
-	}
-	doc := models.CRTDLDocument{}
+func TestAddAttributesToGroup_MustHaveDefaultsToFalse(t *testing.T) {
+	group := models.AttributeGroup{ID: "test-group", GroupReference: "https://example.org/Test"}
+	attrs := []models.EnrichmentAttribute{{AttributeRef: "Test.code"}}
 
-	// Even with mustHave=true in the enrichment config...
-	attrs := []models.EnrichmentAttribute{
-		{AttributeRef: "Test.identifier:SlicedIdentifier", MustHave: true},
-	}
+	result := services.AddAttributesToGroup(group, attrs, models.CRTDLDocument{})
 
-	result := services.AddAttributesToGroup(group, attrs, doc)
-
-	assert.Len(t, result.Attributes, 2)
-	newAttr := findAttributeByRef(result.Attributes, "Test.identifier:SlicedIdentifier")
-	require.NotNil(t, newAttr)
-	// ...the resulting attribute should have mustHave=false
-	assert.False(t, newAttr.MustHave, "enrichment attributes should always have mustHave=false to avoid filtering")
+	require.Len(t, result.Attributes, 1)
+	assert.False(t, result.Attributes[0].MustHave)
 }
 
 // --- LoadEnrichments Tests ---

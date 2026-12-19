@@ -39,7 +39,7 @@ services:
       - group_reference: "https://www.medizininformatik-initiative.de/fhir/core/modul-person/StructureDefinition/PatientPseudonymisiert"
         attributes_to_add:
           - attribute_ref: "Patient.identifier:PseudonymisierterIdentifier"
-            must_have: true
+            must_have: false
 
   # Send step configuration (Blaze FHIR server for e2e testing)
   send:

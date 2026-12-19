@@ -129,14 +129,9 @@ func AddAttributesToGroup(group models.AttributeGroup, attrs []models.Enrichment
 				result.Attributes[existingIndex].LinkedGroups = ResolveLinkedGroups(doc, enrichAttr.LinkedGroups)
 			}
 		} else {
-			// Add new attribute
-			// Enrichment attributes use mustHave=false to avoid filtering out
-			// resources that don't have the enriched attribute (e.g., when test
-			// data doesn't have the specific identifier slice like
-			// Patient.identifier:PseudonymisierterIdentifier)
 			newAttr := models.Attribute{
 				AttributeRef: enrichAttr.AttributeRef,
-				MustHave:     false,
+				MustHave:     enrichAttr.MustHave,
 			}
 			// Resolve linkedGroups if provided
 			if len(enrichAttr.LinkedGroups) > 0 {
@@ -164,14 +159,12 @@ func CreateNewGroup(enrichment models.GroupEnrichment) models.AttributeGroup {
 	groupID := fmt.Sprintf("generated-%s", uuid.New().String()[:8])
 
 	// Convert enrichment attributes to CRTDL attributes
-	// Enrichment attributes always have mustHave=false to avoid filtering out
-	// resources that don't have the enriched attribute
 	attributes := make([]models.Attribute, 0, len(enrichment.AttributesToAdd))
 	for _, enrichAttr := range enrichment.AttributesToAdd {
 		// Note: linkedGroups will be resolved separately after group creation
 		attributes = append(attributes, models.Attribute{
 			AttributeRef: enrichAttr.AttributeRef,
-			MustHave:     false,
+			MustHave:     enrichAttr.MustHave,
 			LinkedGroups: enrichAttr.LinkedGroups,
 		})
 	}

@@ -18,7 +18,7 @@ import (
 var (
 	noProgress          bool
 	localImportDir      string // CLI flag for local import directory override
-	allowHTTPCRTDL      bool   // CLI flag acknowledging http_import + CRTDL semantic mismatch
+	allowHTTPCRTDL      bool   // deprecated CLI flag with no effect
 	anonymizationConfig string // CLI flag for the DIMP anonymization YAML override
 	cohortFile          string // CLI flag for the file with the patient IDs to extract
 )
@@ -53,8 +53,8 @@ Arguments:
                 contains /fhir/extraction/ or /fhir/result/; extraction is
                 skipped and results are polled directly
 
-Combining http_import with a CRTDL requires --allow-http-crtdl since HTTP
-data may not match the CRTDL query.
+When http_import is enabled, aether prints a warning: the HTTP data possibly
+does not agree with the CRTDL query.
 
 --anonymization-config gives the anonymization YAML that aether sends to DIMP
 with each request. It overrides services.dimp.anonymization_config. Without a
@@ -81,9 +81,8 @@ Examples:
   # Local import with CRTDL (data dir via flag)
   aether pipeline start aether.yaml crtdl.json --dir /path/to/fhir/data
 
-  # HTTP import piped through flattening (acknowledges data/CRTDL mismatch)
-  aether pipeline start aether.yaml crtdl.json https://example.com/fhir/Patient.ndjson \
-      --allow-http-crtdl
+  # HTTP import piped through flattening
+  aether pipeline start aether.yaml crtdl.json https://example.com/fhir/Patient.ndjson
 
   # Direct TORCH URL (skip extraction, poll and download results)
   aether pipeline start aether.yaml crtdl.json \
@@ -188,7 +187,8 @@ func init() {
 
 	pipelineStartCmd.Flags().BoolVar(&noProgress, "no-progress", false, "Disable progress indicators")
 	pipelineStartCmd.Flags().StringVar(&localImportDir, "dir", "", "Directory for local import (overrides config)")
-	pipelineStartCmd.Flags().BoolVar(&allowHTTPCRTDL, "allow-http-crtdl", false, "Acknowledge that combining http_import with a CRTDL may not match the endpoint's data")
+	pipelineStartCmd.Flags().BoolVar(&allowHTTPCRTDL, "allow-http-crtdl", false, "Deprecated: has no effect")
+	_ = pipelineStartCmd.Flags().MarkHidden("allow-http-crtdl")
 	pipelineStartCmd.Flags().StringVar(&anonymizationConfig, "anonymization-config", "", "Anonymization YAML sent to DIMP with each request (overrides config)")
 	pipelineStartCmd.Flags().StringVar(&cohortFile, "cohort-file", "", "Text file with patient IDs, one per line; TORCH extracts only these patients")
 
@@ -217,6 +217,7 @@ func runPipelineStart(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	warnHTTPImport(os.Stdout, config)
 
 	logger := lib.NewLogger(commandLogLevel())
 	defer func() { _ = logger.Close() }()
@@ -365,13 +366,20 @@ func validateStartSources(config *models.ProjectConfig, inputSource string) erro
 	if err := validateLocalImportSource(config, inputSource); err != nil {
 		return err
 	}
-
-	// Gate: http_import + CRTDL requires explicit acknowledgement that HTTP
-	// data may not semantically match the CRTDL query.
-	if config.Pipeline.IsStepEnabled(models.StepHttpImport) && !allowHTTPCRTDL {
-		return fmt.Errorf("combining http_import with a CRTDL requires --allow-http-crtdl\n\nThe HTTP endpoint's data may not match the CRTDL query.\nPass --allow-http-crtdl to acknowledge and proceed")
-	}
 	return nil
+}
+
+// warnHTTPImport warns each time http_import is enabled, because the HTTP data
+// is not the result of the CRTDL query. It also says that the hidden
+// --allow-http-crtdl flag has no effect.
+func warnHTTPImport(out io.Writer, config *models.ProjectConfig) {
+	if !config.Pipeline.IsStepEnabled(models.StepHttpImport) {
+		return
+	}
+	_, _ = fmt.Fprintln(out, "Warning: the data from the HTTP endpoint possibly does not agree with the CRTDL.")
+	if allowHTTPCRTDL {
+		_, _ = fmt.Fprintln(out, "Note: --allow-http-crtdl is deprecated and has no effect. Remove it.")
+	}
 }
 
 func validateLocalImportSource(config *models.ProjectConfig, inputSource string) error {

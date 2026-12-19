@@ -38,7 +38,6 @@ aether pipeline start <config> <crtdl> [input] [options]
 **Options:**
 - `--no-progress` - Disable progress indicators
 - `--dir PATH` - Directory for local import (overrides config)
-- `--allow-http-crtdl` - Acknowledge that HTTP data may not match the CRTDL query (required when `http_import` is enabled)
 - `--cohort-file PATH` - Text file with one patient ID in each line. TORCH extracts only these patients and does not select a cohort from the CRTDL. Permitted only when the job submits the CRTDL to TORCH. See [Cohort file](../guides/steps/torch-import.md#cohort-file)
 
 **Examples:**
@@ -59,7 +58,7 @@ aether pipeline start aether.yaml crtdl.json --dir /path/to/data
 aether pipeline start aether.yaml crtdl.json /path/to/data
 
 # HTTP download piped through flattening
-aether pipeline start aether.yaml crtdl.json https://example.com/fhir/data.ndjson --allow-http-crtdl
+aether pipeline start aether.yaml crtdl.json https://example.com/fhir/data.ndjson
 
 # Disable progress bars
 aether pipeline start aether.yaml crtdl.json --no-progress

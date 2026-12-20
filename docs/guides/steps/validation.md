@@ -52,6 +52,11 @@ Aether distinguishes between two types of errors during validation:
 
 When `fail_on_error` stops the pipeline, the validation step itself is still marked as `completed` — it finished its work. The pipeline stops because the data has quality issues, not because the step failed.
 
+## Start Check
+
+Before the first step starts, `aether pipeline start` sends an empty `Patient` to `POST {url}/validateResource` with a 5-second timeout. The validator stores nothing. The start stops if the validator is unreachable or sends another status than 2xx. The check runs only when the validation step is not completed.
+
+
 ## Bundle Chunking
 
 Resources are chunked into FHIR collection Bundles before sending to the validator:

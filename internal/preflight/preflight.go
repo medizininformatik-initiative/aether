@@ -4,6 +4,7 @@
 package preflight
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -102,7 +103,7 @@ type state struct {
 	result Result
 	// crtdl is the CRTDL as the steps use it.
 	crtdl *models.CRTDLDocument
-	// transport carries the TLS settings to the service checks.
+	// transport carries the TLS settings to the flattener check.
 	transport *http.Transport
 }
 
@@ -122,8 +123,11 @@ var checks = []check{
 	{steps: []models.StepName{models.StepFlattening}, run: checkLookupFile},
 	{when: needsCRTDL, run: checkEffectiveCRTDL},
 	{steps: []models.StepName{models.StepFlattening}, when: hasCRTDL, run: checkCRTDLAgainstLookup},
-	{run: checkServicesReachable},
 	{steps: []models.StepName{models.StepTorchImport}, run: checkTORCHServer},
+	{steps: []models.StepName{models.StepDIMP}, run: checkDIMP},
+	{steps: []models.StepName{models.StepValidation}, run: checkValidator},
+	{steps: []models.StepName{models.StepSend}, when: sendsToFHIR, run: checkFHIRSendTarget},
+	{steps: []models.StepName{models.StepSend}, when: sendsToS3, run: checkS3Bucket},
 	{steps: []models.StepName{models.StepFlattening}, run: checkFlattener},
 }
 
@@ -251,16 +255,66 @@ func checkTLS(s *state) error {
 	return nil
 }
 
-// checkServicesReachable checks the external services that the remaining steps
-// need. The check works on a copy of the config, because the checks of the
-// models package read the enabled steps.
-func checkServicesReachable(s *state) error {
-	config := s.in.Config
-	config.Pipeline.EnabledSteps = slices.Clone(s.in.Steps)
+func sendsToS3(in Input) bool {
+	return in.Config.Services.Send.SendAs == models.SendModeS3Upload
+}
 
-	fmt.Println("Validating service connectivity...")
-	if err := config.ValidateServiceConnectivity(s.transport); err != nil {
-		return fmt.Errorf("service connectivity check failed: %w\n\nPlease ensure all required services are running and accessible", err)
+func sendsToFHIR(in Input) bool {
+	return !sendsToS3(in)
+}
+
+func newCheckHTTPClient(config models.ProjectConfig) *services.HTTPClient {
+	return services.NewHTTPClient(0, config.Retry, config.TLS, lib.DefaultLogger)
+}
+
+// serviceCheckError wraps the error of a service check with the advice for the
+// user.
+func serviceCheckError(in Input, err error, what string) error {
+	return fmt.Errorf("%w\n\n%s", err, configAdvice(in, what))
+}
+
+// checkDIMP reads the CapabilityStatement of DIMP, so a wrong URL or wrong
+// credentials stop the run before a resource is sent.
+func checkDIMP(s *state) error {
+	config := s.in.Config
+	client := services.NewDIMPClient(config.Services.DIMP, nil, newCheckHTTPClient(config), lib.DefaultLogger)
+	if err := client.Check(); err != nil {
+		return serviceCheckError(s.in, err, "services.dimp.url and the DIMP credentials")
+	}
+	return nil
+}
+
+// checkValidator sends an empty Patient to the validation service.
+func checkValidator(s *state) error {
+	config := s.in.Config
+	client := services.NewValidationClient(config.Services.Validation.URL, newCheckHTTPClient(config), lib.DefaultLogger)
+	if err := client.Check(); err != nil {
+		return serviceCheckError(s.in, err, "services.validation.url")
+	}
+	return nil
+}
+
+// checkFHIRSendTarget reads the CapabilityStatement of the FHIR server that
+// receives the data.
+func checkFHIRSendTarget(s *state) error {
+	config := s.in.Config
+	client := services.NewFHIRClient(config.Services.Send, newCheckHTTPClient(config), lib.DefaultLogger)
+	if err := client.Check(); err != nil {
+		return serviceCheckError(s.in, err, "services.send.url and the send credentials")
+	}
+	return nil
+}
+
+// checkS3Bucket asks the object store for the head of the bucket.
+func checkS3Bucket(s *state) error {
+	config := s.in.Config
+	send := config.Services.Send
+	uploader, err := services.NewAWSS3Uploader(send.S3, send.Auth, config.TLS, lib.DefaultLogger)
+	if err != nil {
+		return serviceCheckError(s.in, fmt.Errorf("S3 check failed: %w", err), "the services.send.s3 settings")
+	}
+	if err := uploader.Check(context.Background()); err != nil {
+		return serviceCheckError(s.in, err, "the services.send.s3 settings")
 	}
 	return nil
 }
@@ -279,8 +333,6 @@ func checkTORCHServer(s *state) error {
 
 // checkFlattener verifies that the flattener answers. The check needs an HTTP
 // 2xx status from /fhir/metadata and a CapabilityStatement that declares $run.
-// ValidateServiceConnectivity accepts any response, and the models package
-// cannot use the flattener client.
 func checkFlattener(s *state) error {
 	config := s.in.Config
 	if err := config.Services.Flattening.Validate(); err != nil {

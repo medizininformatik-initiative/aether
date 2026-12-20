@@ -197,6 +197,12 @@ func TestPreflightRun_DoesNotTouchPreparedCRTDLWhenNoRemainingStepReadsIt(t *tes
 	config := preflightFlatteningConfig(writePreflightLookupContent(t, preflightFixtureLookup), models.StepSend)
 	in := preflight.Input{Config: config, Steps: []models.StepName{models.StepSend}, CRTDLPath: missing, CRTDLPrepared: true}
 	in.Config.Services.Send.SendAs = models.SendModeS3Upload
+	var requests atomic.Int32
+	in.Config.Services.Send.S3 = models.S3Config{
+		Endpoint: rejectingServer(t, http.StatusOK, &requests), Bucket: "data", Region: "us-east-1",
+		AccessKeyID: "key", SecretAccessKey: "secret", UsePathStyle: true,
+	}
+	t.Setenv("AWS_CA_BUNDLE", "")
 
 	_, err := preflight.Run(in)
 	require.NoError(t, err)
@@ -254,15 +260,77 @@ func TestPreflightRun_ChecksServicesOfRemainingSteps(t *testing.T) {
 
 	_, err := preflight.Run(preflight.ForStart(config, ""))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "service connectivity check failed")
+	assert.Contains(t, err.Error(), "DIMP unreachable")
 
 	in := preflight.ForStart(config, "")
 	in.Steps = []models.StepName{models.StepLocalImport}
 	var runErr error
 	out := captureStdout(t, func() { _, runErr = preflight.Run(in) })
 	assert.NoError(t, runErr)
-	assert.Contains(t, out, "Validating service connectivity...")
 	assert.Contains(t, out, "All required services are reachable")
+}
+
+// rejectingServer answers each request with status and counts the requests.
+func rejectingServer(t *testing.T, status int, requests *atomic.Int32) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func TestPreflightRun_FailsWhenAServiceRejectsItsCheck(t *testing.T) {
+	cases := map[string]struct {
+		step      models.StepName
+		configure func(*models.ProjectConfig, string)
+		want      string
+	}{
+		"dimp": {models.StepDIMP, func(c *models.ProjectConfig, url string) { c.Services.DIMP.URL = url }, "DIMP check failed"},
+		"validation": {models.StepValidation, func(c *models.ProjectConfig, url string) { c.Services.Validation.URL = url },
+			"validation service check failed"},
+		"send": {models.StepSend, func(c *models.ProjectConfig, url string) {
+			c.Services.Send.SendAs = models.SendModeDirectResourceLoad
+			c.Services.Send.URL = url
+		}, "FHIR send target check failed"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			var requests atomic.Int32
+			config := preflightFlatteningConfig("", models.StepLocalImport, tc.step)
+			tc.configure(&config, rejectingServer(t, http.StatusNotFound, &requests))
+
+			_, err := preflight.Run(preflight.ForStart(config, ""))
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+
+			in := preflight.ForStart(config, "")
+			in.Steps = []models.StepName{models.StepLocalImport}
+			requests.Store(0)
+			_, err = preflight.Run(in)
+			require.NoError(t, err)
+			assert.Zero(t, requests.Load(), "a service of a step that is not to do gets no request")
+		})
+	}
+}
+
+func TestPreflightRun_FailsWhenTheS3BucketRejectsItsCheck(t *testing.T) {
+	t.Setenv("AWS_CA_BUNDLE", "")
+	var requests atomic.Int32
+	config := preflightFlatteningConfig("", models.StepLocalImport, models.StepSend)
+	config.Services.Send.SendAs = models.SendModeS3Upload
+	config.Services.Send.S3 = models.S3Config{
+		Endpoint: rejectingServer(t, http.StatusForbidden, &requests), Bucket: "data", Region: "us-east-1",
+		AccessKeyID: "key", SecretAccessKey: "wrong", UsePathStyle: true,
+	}
+
+	_, err := preflight.Run(preflight.ForStart(config, ""))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "S3 check failed for bucket data")
+	assert.Positive(t, requests.Load())
 }
 
 func flattenerServer(t *testing.T, status int, requests *atomic.Int32) *httptest.Server {

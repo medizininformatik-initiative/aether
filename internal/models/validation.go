@@ -3,11 +3,9 @@ package models
 import (
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 )
@@ -329,72 +327,6 @@ func ValidateJobsDir(path string) error {
 	}
 	_ = f.Close()
 	_ = os.Remove(testFile)
-
-	return nil
-}
-
-// ValidateServiceConnectivity checks if required service URLs are reachable.
-// This performs a lightweight HTTP HEAD request to verify connectivity.
-// If transport is non-nil it is used for custom TLS settings.
-func (c *ProjectConfig) ValidateServiceConnectivity(transport *http.Transport) error {
-	client := &http.Client{
-		Timeout: 5 * time.Second, // Quick connectivity check
-	}
-	if transport != nil {
-		client.Transport = transport
-	}
-
-	for _, step := range c.Pipeline.EnabledSteps {
-		var serviceURL string
-		var serviceName string
-
-		switch step {
-		case StepDIMP:
-			serviceURL = c.Services.DIMP.URL
-			serviceName = "DIMP"
-		case StepValidation:
-			serviceURL = c.Services.Validation.URL
-			serviceName = "Validation"
-		case StepSend:
-			// S3 mode uses the AWS SDK for connectivity; a plain HTTP HEAD won't work
-			// because S3 requests require AWS Signature V4 signing
-			if c.Services.Send.SendAs == SendModeS3Upload {
-				continue
-			}
-			serviceURL = c.Services.GetServiceURL(StepSend)
-			serviceName = "Send"
-		default:
-			continue // Skip steps that don't require external services
-		}
-
-		if serviceURL == "" {
-			continue // Already validated in Validate()
-		}
-
-		// Parse the base URL
-		parsedURL, err := url.Parse(serviceURL)
-		if err != nil {
-			return fmt.Errorf("invalid %s service URL: %w", serviceName, err)
-		}
-
-		// Construct a simple health check URL (just the base)
-		checkURL := fmt.Sprintf("%s://%s", parsedURL.Scheme, parsedURL.Host)
-
-		// Attempt to connect
-		req, err := http.NewRequest("HEAD", checkURL, nil)
-		if err != nil {
-			return fmt.Errorf("failed to create request for %s service: %w", serviceName, err)
-		}
-
-		resp, err := client.Do(req)
-		if err != nil {
-			return fmt.Errorf("%s service unreachable at %s: %w", serviceName, checkURL, err)
-		}
-		_ = resp.Body.Close()
-
-		// Any response (even 404) means the host is reachable
-		// We're just checking connectivity, not full service health
-	}
 
 	return nil
 }

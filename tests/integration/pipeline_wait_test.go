@@ -13,6 +13,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // TestPipelineWithWaitStep_PausesExecution tests that pipeline pauses at wait step
@@ -237,6 +238,7 @@ func TestPipelineWithWaitStep_ContinuesAfterCommand(t *testing.T) {
 	require.NoError(t, err)
 
 	// Execute wait step
+	testhelpers.StartStepInJob(t, advancedJob, models.StepWait)
 	err = pipeline.ExecuteWaitStep(advancedJob, jobsDir, 1)
 	require.NoError(t, err)
 
@@ -317,6 +319,7 @@ func TestWaitStep_ContinueWithFilesPresent(t *testing.T) {
 	advancedJob, err := pipeline.AdvanceToNextStep(importedJob)
 	require.NoError(t, err)
 
+	testhelpers.StartStepInJob(t, advancedJob, models.StepWait)
 	err = pipeline.ExecuteWaitStep(advancedJob, jobsDir, 1)
 	require.NoError(t, err)
 
@@ -403,6 +406,7 @@ func TestWaitStep_ContinueWithEmptyDirectory(t *testing.T) {
 	advancedJob, err := pipeline.AdvanceToNextStep(importedJob)
 	require.NoError(t, err)
 
+	testhelpers.StartStepInJob(t, advancedJob, models.StepWait)
 	err = pipeline.ExecuteWaitStep(advancedJob, jobsDir, 1)
 	require.NoError(t, err)
 

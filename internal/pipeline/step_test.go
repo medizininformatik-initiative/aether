@@ -157,3 +157,32 @@ func TestRunStep_LogsStepStart(t *testing.T) {
 	assert.Contains(t, buf.String(), "Step started")
 	assert.Contains(t, buf.String(), string(models.StepDIMP))
 }
+
+func TestStartJob_LeavesFirstStepToRunStep(t *testing.T) {
+	job := runStepTestJob(models.StepLocalImport)
+
+	started := StartJob(job)
+
+	assert.Equal(t, models.JobStatusInProgress, started.Status)
+	assert.Equal(t, models.StepStatusPending, started.Steps[0].Status)
+	assert.Nil(t, started.Steps[0].StartedAt)
+}
+
+func TestAdvanceToNextStep_LeavesNextStepToRunStep(t *testing.T) {
+	job := &models.PipelineJob{
+		JobID:       "advance-test",
+		CurrentStep: string(models.StepLocalImport),
+		Config: models.ProjectConfig{Pipeline: models.PipelineConfig{
+			EnabledSteps: []models.StepName{models.StepLocalImport, models.StepDIMP},
+		}},
+		Steps: models.InitializeSteps([]models.StepName{models.StepLocalImport, models.StepDIMP}),
+	}
+	job.Steps[0] = models.CompleteStep(job.Steps[0], 1, 1)
+
+	advanced, err := AdvanceToNextStep(job)
+
+	require.NoError(t, err)
+	assert.Equal(t, string(models.StepDIMP), advanced.CurrentStep)
+	assert.Equal(t, models.StepStatusPending, advanced.Steps[1].Status)
+	assert.Nil(t, advanced.Steps[1].StartedAt)
+}

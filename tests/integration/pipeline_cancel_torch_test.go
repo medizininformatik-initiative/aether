@@ -93,7 +93,7 @@ func TestStopJobAndCancelExtraction_NoTORCHExtractionSendsNoRequest(t *testing.T
 			name: "another step runs",
 			modify: func(job *models.PipelineJob) {
 				job.Steps[0] = models.CompleteStep(job.Steps[0], 1, 1)
-				job.Steps[1] = models.StartStep(job.Steps[1])
+				job.Steps[1] = testhelpers.MustStartStep(t, job.Steps[1])
 				job.CurrentStep = string(models.StepDIMP)
 			},
 			wantStatus: models.JobStatusStopped,

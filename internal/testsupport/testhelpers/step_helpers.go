@@ -1,6 +1,10 @@
 package testhelpers
 
 import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
@@ -25,4 +29,21 @@ func RunImportStep(job *models.PipelineJob, logger *lib.Logger, httpClient *serv
 		ShowProgress: showProgress,
 	})
 	return job, err
+}
+
+// MustStartStep starts the step and fails the test when the start is illegal.
+func MustStartStep(t *testing.T, step models.PipelineStep) models.PipelineStep {
+	t.Helper()
+	started, err := models.StartStep(step)
+	require.NoError(t, err)
+	return started
+}
+
+// StartStepInJob starts the named step of the job in place, as the step runner
+// does before it runs the step.
+func StartStepInJob(t *testing.T, job *models.PipelineJob, name models.StepName) {
+	t.Helper()
+	step, found := models.GetStepByName(*job, name)
+	require.True(t, found)
+	*job = models.ReplaceStep(*job, MustStartStep(t, step))
 }

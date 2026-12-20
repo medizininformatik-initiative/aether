@@ -18,6 +18,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 func testStopLogger() *lib.Logger { return lib.NewLogger(lib.LogLevelError) }
@@ -135,6 +136,7 @@ func TestStopAndResume_CancelledTORCHJobRestartsExtraction(t *testing.T) {
 	job, err := pipeline.CreateJob(models.GenerateJobID(), "", crtdlPath, config, logger)
 	require.NoError(t, err)
 	job = pipeline.StartJob(job)
+	testhelpers.StartStepInJob(t, job, models.StepTorchImport)
 	job.TORCHJobID = "old-job"
 	job.TORCHExtractionURL = server.URL + "/fhir/__status/old-job"
 	require.NoError(t, pipeline.UpdateJob(jobsDir, job))

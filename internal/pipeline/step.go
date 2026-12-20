@@ -78,8 +78,9 @@ func RunStep(name models.StepName, ctx *StepContext) error {
 }
 
 // runStep is the single step lifecycle. It resolves nothing about the step's
-// work — that is Run's job — but owns every status transition, gating each one
-// through models.CanTransitionTo so an illegal transition fails loudly.
+// work — that is Run's job — but it is the only code that starts a step and it
+// gates each transition through models.CanTransitionTo, so an illegal
+// transition fails loudly.
 func runStep(step Step, ctx *StepContext) error {
 	name := step.Name()
 
@@ -89,16 +90,11 @@ func runStep(step Step, ctx *StepContext) error {
 	}
 
 	current := getOrCreateStep(ctx.Job, name)
-	if err := transitionStep(current, models.StepStatusInProgress); err != nil {
+	started, err := models.StartStep(*current)
+	if err != nil {
 		return err
 	}
-	// Preserve the original start time across re-entries (a resumed wait step, or
-	// each `pipeline continue` poll, would otherwise lose its first-arrival time).
-	firstStarted := current.StartedAt
-	*current = models.StartStep(*current)
-	if firstStarted != nil {
-		current.StartedAt = firstStarted
-	}
+	*current = started
 	lib.LogStepStart(ctx.Logger, string(name), ctx.Job.JobID)
 
 	startTime := time.Now()

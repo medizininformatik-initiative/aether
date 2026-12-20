@@ -235,3 +235,29 @@ func TestGetNextPendingStep(t *testing.T) {
 		})
 	}
 }
+
+func TestStartStep(t *testing.T) {
+	t.Run("pending step starts and records the start time", func(t *testing.T) {
+		started, err := models.StartStep(models.PipelineStep{Name: models.StepDIMP, Status: models.StepStatusPending})
+		assert.NoError(t, err)
+		assert.Equal(t, models.StepStatusInProgress, started.Status)
+		assert.NotNil(t, started.StartedAt)
+	})
+
+	t.Run("re-entered step keeps its first start time", func(t *testing.T) {
+		first := time.Now().Add(-time.Hour)
+		started, err := models.StartStep(models.PipelineStep{
+			Name: models.StepDIMP, Status: models.StepStatusInProgress, StartedAt: &first,
+		})
+		assert.NoError(t, err)
+		assert.Equal(t, models.StepStatusInProgress, started.Status)
+		assert.True(t, first.Equal(*started.StartedAt))
+	})
+
+	t.Run("completed step cannot start", func(t *testing.T) {
+		step := models.PipelineStep{Name: models.StepDIMP, Status: models.StepStatusCompleted}
+		started, err := models.StartStep(step)
+		assert.Error(t, err)
+		assert.Equal(t, models.StepStatusCompleted, started.Status)
+	})
+}

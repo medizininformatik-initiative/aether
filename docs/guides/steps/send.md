@@ -138,6 +138,14 @@ services:
 
 The S3 client classifies AWS responses such as `SlowDown`, `ServiceUnavailable`, `InternalError`, `RequestTimeout`, `TooManyRequests`, and connection-level failures (`connection reset`, `connection refused`, generic timeouts) as transient. These are retried according to the top-level `retry` settings; all other errors fail the step immediately.
 
+## Start Check
+
+Before the first step starts, `aether pipeline start` checks the send target with a 5-second timeout. The request changes nothing on the target. The start stops if the target is unreachable, rejects the credentials (HTTP 401 or 403), or sends another status than 2xx. The check runs only when the send step is not completed.
+
+- `direct_resource_load` and `transfer_load`: `GET {url}/fhir/metadata` with the send credentials.
+- `s3_upload`: `HeadBucket` for `s3.bucket`, with the S3 access key.
+
+
 ## Failed Requests
 
 When the server refuses a request, the error message shows the server answer, but not the data

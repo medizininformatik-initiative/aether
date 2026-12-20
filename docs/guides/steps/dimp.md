@@ -58,6 +58,10 @@ export AETHER_SERVICES_DIMP_AUTH_API_KEY="your-api-key"
 export AETHER_SERVICES_DIMP_AUTH_PASSWORD="your-password"
 ```
 
+## Start Check
+
+Before the first step starts, `aether pipeline start` sends `GET {url}/fhir/metadata` to DIMP with the DIMP credentials and a 5-second timeout. The request changes nothing on the service. The start stops if DIMP is unreachable, rejects the credentials (HTTP 401 or 403), or sends another status than 2xx. The check runs only when the DIMP step is not completed.
+
 ## Bundle Splitting
 
 Large FHIR Bundles are automatically split to prevent HTTP 413 errors:

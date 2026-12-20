@@ -205,7 +205,7 @@ func sendTransferLoad(req Request, logger *lib.Logger) (Result, error) {
 
 	sendConfig := req.Config
 	target := models.SendTarget{URL: sendConfig.URL, ProjectIdentifier: sendConfig.Transfer.ProjectIdentifier}
-	manifest := loadOrCreateManifest(manifestPath, req.JobID, target, logger)
+	manifest := loadOrCreateManifest(manifestPath, req.JobID, target, false, logger)
 
 	logger.Debug("Uploading resources individually",
 		"binary_count", len(files),
@@ -448,10 +448,11 @@ func collectBinaryIDs(r io.Reader, found map[string]bool) error {
 }
 
 // loadOrCreateManifest loads the send manifest, or starts a new one when
-// loading fails, no manifest exists, the manifest is complete, or it is for
-// another job or target. A send after a complete send uploads all files again,
-// because their content can be different.
-func loadOrCreateManifest(path, jobID string, target models.SendTarget, logger *lib.Logger) *models.SendManifest {
+// loading fails, no manifest exists, or it is for another job or target. With
+// restartWhenComplete, a complete manifest also starts a new one. An S3 send
+// needs this, because aether does not check that an object is still in the
+// bucket, and a consumer can remove the objects after a complete send.
+func loadOrCreateManifest(path, jobID string, target models.SendTarget, restartWhenComplete bool, logger *lib.Logger) *models.SendManifest {
 	manifest, err := models.LoadSendManifest(path)
 	switch {
 	case errors.Is(err, models.ErrOldSendManifestFormat):
@@ -460,7 +461,7 @@ func loadOrCreateManifest(path, jobID string, target models.SendTarget, logger *
 		logger.Warn("Failed to load send manifest, starting fresh", "error", err)
 	}
 	switch {
-	case manifest == nil, manifest.CompletedAt != nil:
+	case manifest == nil, restartWhenComplete && manifest.CompletedAt != nil:
 		return models.NewSendManifest(jobID, target)
 	case !manifest.IsFor(jobID, target):
 		logger.Warn("Send manifest is for another job or target, starting fresh",
@@ -842,7 +843,7 @@ func sendS3Upload(parent context.Context, req Request, logger *lib.Logger) (Resu
 	// The uploader reports the endpoint that the client really uses. The
 	// configured endpoint can be empty while the AWS environment sets one.
 	target := models.SendTarget{URL: uploader.GetEndpoint(), Bucket: uploader.GetBucket(), Region: s3Config.Region}
-	manifest := loadOrCreateManifest(manifestPath, req.JobID, target, logger)
+	manifest := loadOrCreateManifest(manifestPath, req.JobID, target, true, logger)
 
 	fmt.Printf("Uploading %d file(s) to S3 bucket: %s\n\n", len(files), uploader.GetBucket())
 

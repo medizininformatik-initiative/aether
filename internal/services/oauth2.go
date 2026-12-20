@@ -31,6 +31,13 @@ var oauth2TokenCache = struct {
 	entries map[oauth2CacheKey]oauth2CacheEntry
 }{entries: make(map[oauth2CacheKey]oauth2CacheEntry)}
 
+// oauth2TokenEndpoints stores the token endpoint of each issuer, so that one run
+// sends one discovery request for each issuer.
+var oauth2TokenEndpoints = struct {
+	sync.RWMutex
+	entries map[string]string
+}{entries: make(map[string]string)}
+
 // oauth2TokenResponse represents the response from an OAuth2 token endpoint
 type oauth2TokenResponse struct {
 	AccessToken string `json:"access_token"`
@@ -39,7 +46,7 @@ type oauth2TokenResponse struct {
 }
 
 // FetchOAuth2Token retrieves an access token using the OAuth2 client credentials flow.
-// Uses the Keycloak standard token endpoint: {issuer_uri}/protocol/openid-connect/token
+// The token endpoint comes from {issuer_uri}/.well-known/openid-configuration.
 func FetchOAuth2Token(ctx context.Context, issuerURI, clientID, clientSecret string, httpClient *HTTPClient) (string, error) {
 	cacheKey := oauth2CacheKey{issuerURI: issuerURI, clientID: clientID}
 
@@ -51,8 +58,10 @@ func FetchOAuth2Token(ctx context.Context, issuerURI, clientID, clientSecret str
 	}
 	oauth2TokenCache.RUnlock()
 
-	// Build token endpoint URL (Keycloak standard path)
-	tokenURL := strings.TrimSuffix(issuerURI, "/") + "/protocol/openid-connect/token"
+	tokenURL, err := discoverTokenEndpoint(ctx, issuerURI, httpClient)
+	if err != nil {
+		return "", err
+	}
 
 	// Build request body
 	data := url.Values{}
@@ -104,8 +113,51 @@ func FetchOAuth2Token(ctx context.Context, issuerURI, clientID, clientSecret str
 	return tokenResp.AccessToken, nil
 }
 
-// ClearOAuth2TokenCache clears all cached OAuth2 tokens (useful for testing)
+func discoverTokenEndpoint(ctx context.Context, issuerURI string, httpClient *HTTPClient) (string, error) {
+	oauth2TokenEndpoints.RLock()
+	endpoint, ok := oauth2TokenEndpoints.entries[issuerURI]
+	oauth2TokenEndpoints.RUnlock()
+	if ok {
+		return endpoint, nil
+	}
+
+	discoveryURL := strings.TrimSuffix(issuerURI, "/") + "/.well-known/openid-configuration"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discoveryURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("failed to create discovery request %s: %w", discoveryURL, err)
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("discovery request %s failed: %w", discoveryURL, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return "", fmt.Errorf("discovery request %s failed with status %d: %s", discoveryURL, resp.StatusCode, string(body))
+	}
+
+	var doc struct {
+		TokenEndpoint string `json:"token_endpoint"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+		return "", fmt.Errorf("failed to parse discovery document %s: %w", discoveryURL, err)
+	}
+	if doc.TokenEndpoint == "" {
+		return "", fmt.Errorf("discovery document %s has no token_endpoint", discoveryURL)
+	}
+
+	oauth2TokenEndpoints.Lock()
+	oauth2TokenEndpoints.entries[issuerURI] = doc.TokenEndpoint
+	oauth2TokenEndpoints.Unlock()
+	return doc.TokenEndpoint, nil
+}
+
+// ClearOAuth2TokenCache clears all cached OAuth2 tokens and token endpoints (useful for testing)
 func ClearOAuth2TokenCache() {
+	oauth2TokenEndpoints.Lock()
+	oauth2TokenEndpoints.entries = make(map[string]string)
+	oauth2TokenEndpoints.Unlock()
 	oauth2TokenCache.Lock()
 	oauth2TokenCache.entries = make(map[oauth2CacheKey]oauth2CacheEntry)
 	oauth2TokenCache.Unlock()

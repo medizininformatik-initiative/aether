@@ -145,7 +145,7 @@ A configuration file that uses both shapes together is an error.
 | `base_url` | string | - | TORCH server root URL (required if torch step enabled). aether appends `/fhir`. |
 | `auth.username` | string | - | Basic Auth username |
 | `auth.password` | string | - | Basic Auth password |
-| `auth.oauth_issuer_uri` | string | - | OAuth 2.0 issuer URI. When set, Aether fetches client-credentials bearer tokens instead of using Basic Auth. |
+| `auth.oauth_issuer_uri` | string | - | OAuth 2.0 issuer URI. Aether reads the token endpoint from `{issuer}/.well-known/openid-configuration`. When set, Aether fetches client-credentials bearer tokens instead of using Basic Auth. |
 | `auth.oauth_client_id` | string | - | OAuth 2.0 client ID |
 | `auth.oauth_client_secret` | string | - | OAuth 2.0 client secret |
 | `auth.api_key` | string | - | API key. Sent in its own header, not in `Authorization`. |
@@ -180,7 +180,7 @@ services:
 | `timeout` | duration | PT30S | Timeout of one pseudonymization request. Increase it for large bundles. |
 | `auth.username` | string | - | Basic Auth username |
 | `auth.password` | string | - | Basic Auth password |
-| `auth.oauth_issuer_uri` | string | - | OAuth 2.0 issuer URI. When set, Aether fetches client-credentials bearer tokens. |
+| `auth.oauth_issuer_uri` | string | - | OAuth 2.0 issuer URI. Aether reads the token endpoint from `{issuer}/.well-known/openid-configuration`. When set, Aether fetches client-credentials bearer tokens. |
 | `auth.oauth_client_id` | string | - | OAuth 2.0 client ID |
 | `auth.oauth_client_secret` | string | - | OAuth 2.0 client secret |
 | `auth.api_key` | string | - | API key. Sent in its own header, not in `Authorization`. |

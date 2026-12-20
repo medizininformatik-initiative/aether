@@ -15,6 +15,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // recordingDIMPServer is a mock DIMP service that records the ID of each
@@ -111,6 +112,7 @@ func TestDIMPResumeAfterInterrupt(t *testing.T) {
 
 	advancedJob, err := pipeline.AdvanceToNextStep(job)
 	require.NoError(t, err)
+	testhelpers.StartStepInJob(t, advancedJob, models.StepDIMP)
 	require.NoError(t, pipeline.UpdateJob(jobsDir, advancedJob))
 
 	// The interrupted run completed patient.ndjson only.

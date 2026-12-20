@@ -19,6 +19,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/pipeline"
 	"github.com/medizininformatik-initiative/aether/internal/services"
 	"github.com/medizininformatik-initiative/aether/internal/testsupport/mocktorch"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // countingTORCH wraps a mock TORCH whose extraction does not end, and counts the
@@ -83,6 +84,7 @@ func persistTORCHJob(t *testing.T, torchURL string, logger *lib.Logger) *models.
 	job, err := pipeline.CreateJob(models.GenerateJobID(), "", crtdlPath, config, logger)
 	require.NoError(t, err)
 	job = pipeline.StartJob(job)
+	job.Steps[0] = testhelpers.MustStartStep(t, job.Steps[0])
 	require.NoError(t, pipeline.UpdateJob(jobsDir, job))
 	return job
 }

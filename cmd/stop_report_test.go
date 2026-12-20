@@ -9,6 +9,7 @@ import (
 
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
+	"github.com/medizininformatik-initiative/aether/internal/testsupport/testhelpers"
 )
 
 // saveTORCHWaitingJob persists a stopped job whose torch step waits for the TORCH
@@ -26,7 +27,7 @@ func saveTORCHWaitingJob(t *testing.T, jobsDir, jobID, torchJobID string) {
 		TORCHJobID:  torchJobID,
 		Config:      models.ProjectConfig{JobsDir: jobsDir},
 	}
-	job.Steps[0] = models.StartStep(job.Steps[0])
+	job.Steps[0] = testhelpers.MustStartStep(t, job.Steps[0])
 	require.NoError(t, services.SaveJobState(jobsDir, job))
 }
 

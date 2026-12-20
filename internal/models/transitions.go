@@ -1,6 +1,9 @@
 package models
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // UpdateJobStatus creates a new PipelineJob with updated status
 // Pure function - returns new instance, does not mutate original
@@ -61,7 +64,8 @@ func UpdateJobMetrics(job PipelineJob, files int, bytes int64) PipelineJob {
 }
 
 // CanTransitionTo reports whether a step may legally move from one status to
-// another. It is the single gate consulted before every step-status mutation.
+// another. StartStep and the step runner consult it before they change a
+// status. ResetStep and ResetStepAndDownstream are forced resets that bypass it.
 // in_progress -> in_progress is allowed so a step left in_progress by a killed
 // process can be re-entered on resume.
 func CanTransitionTo(from, to StepStatus) bool {
@@ -80,13 +84,20 @@ func CanTransitionTo(from, to StepStatus) bool {
 	}
 }
 
-// StartStep creates a new PipelineStep with in_progress status
+// StartStep creates a new PipelineStep with in_progress status. It returns an
+// error when the transition is illegal. A step that already has a start time
+// keeps it, so a resumed step shows the time of its first start.
 // Pure function - returns new instance
-func StartStep(step PipelineStep) PipelineStep {
-	now := time.Now()
+func StartStep(step PipelineStep) (PipelineStep, error) {
+	if !CanTransitionTo(step.Status, StepStatusInProgress) {
+		return step, fmt.Errorf("illegal transition for step %s: %s -> %s", step.Name, step.Status, StepStatusInProgress)
+	}
 	step.Status = StepStatusInProgress
-	step.StartedAt = &now
-	return step
+	if step.StartedAt == nil {
+		now := time.Now()
+		step.StartedAt = &now
+	}
+	return step, nil
 }
 
 // CompleteStep creates a new PipelineStep with completed status
@@ -113,7 +124,8 @@ func FailStep(step PipelineStep, errorType ErrorType, errorMsg string, httpStatu
 	return step
 }
 
-// ResetStep returns a copy of the step reset to pending, clearing every run
+// ResetStep is the forced reset: it returns a copy of the step reset to pending
+// from any status, which CanTransitionTo does not allow. It clears every run
 // artifact (timestamps, error, and processed counts) so a re-run starts clean.
 // Pure function - returns new instance.
 func ResetStep(step PipelineStep) PipelineStep {

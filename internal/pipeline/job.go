@@ -202,17 +202,10 @@ func saveJob(jobsDir string, job *models.PipelineJob) error {
 	return services.SaveJobState(jobsDir, job)
 }
 
-// StartJob transitions job to in_progress status and starts first step
+// StartJob sets the job to in_progress. The step runner starts each step.
 func StartJob(job *models.PipelineJob) *models.PipelineJob {
 	// Update job status
 	updatedJob := models.UpdateJobStatus(*job, models.JobStatusInProgress)
-
-	// Start first step (should be import)
-	if len(updatedJob.Steps) > 0 {
-		firstStep := updatedJob.Steps[0]
-		startedStep := models.StartStep(firstStep)
-		updatedJob = models.ReplaceStep(updatedJob, startedStep)
-	}
 
 	return &updatedJob
 }
@@ -240,7 +233,7 @@ func GetCurrentStep(job *models.PipelineJob) (models.PipelineStep, bool) {
 	return models.GetStepByName(*job, stepName)
 }
 
-// AdvanceToNextStep moves job to the next enabled step
+// AdvanceToNextStep moves job to the next enabled step. The step runner starts it.
 func AdvanceToNextStep(job *models.PipelineJob) (*models.PipelineJob, error) {
 	currentStepName := models.StepName(job.CurrentStep)
 
@@ -263,14 +256,9 @@ func AdvanceToNextStep(job *models.PipelineJob) (*models.PipelineJob, error) {
 	// Update current step
 	updatedJob := models.UpdateCurrentStep(*job, nextStepName)
 
-	// Start the next step
-	nextStep, found := models.GetStepByName(updatedJob, nextStepName)
-	if !found {
+	if _, found := models.GetStepByName(updatedJob, nextStepName); !found {
 		return nil, fmt.Errorf("next step not found: %s", nextStepName)
 	}
-
-	startedStep := models.StartStep(nextStep)
-	updatedJob = models.ReplaceStep(updatedJob, startedStep)
 
 	return &updatedJob, nil
 }

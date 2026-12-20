@@ -17,7 +17,7 @@ func PersistTORCHExtractionJob(t *testing.T, baseURL string) *models.PipelineJob
 	t.Helper()
 	job := SeamJobWithSteps(t, []models.StepName{models.StepTorchImport, models.StepDIMP}, nil)
 	job.InputType = models.InputTypeCRTDL
-	job.Steps[0] = models.StartStep(job.Steps[0])
+	job.Steps[0] = MustStartStep(t, job.Steps[0])
 	job.Config.Services.TORCH = models.TORCHConfig{BaseURL: baseURL}
 	job.TORCHExtractionURL = baseURL + "/fhir/__status/" + CancelTestTORCHJobID
 	job.TORCHJobID = CancelTestTORCHJobID

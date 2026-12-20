@@ -248,7 +248,23 @@ func TestSend_TransferLoad_DeletedManifestKeepsTheIDsOfTheFailedRun(t *testing.T
 	assert.Equal(t, firstDocRefPaths, server.DocumentReferencePaths())
 }
 
-func TestSend_TransferLoad_SendAfterCompletedSendUploadsAllFilesAgainWithTheSameIDs(t *testing.T) {
+func TestSend_TransferLoad_SendAfterCompletedSendUploadsNoUnchangedFile(t *testing.T) {
+	server := testhelpers.NewTransferServer(t)
+	req := testhelpers.TransferRequest(t, server.URL, "a.csv", "b.csv")
+
+	_, err := sendTransfer(t, req)
+	require.NoError(t, err)
+	require.Len(t, server.BinaryIDs(), 2)
+
+	server.StartRun(0, false)
+	_, err = sendTransfer(t, req)
+
+	require.NoError(t, err)
+	assert.Empty(t, server.BinaryIDs())
+	assert.Len(t, server.DocumentReferencePaths(), 1, "the DocumentReference goes again")
+}
+
+func TestSend_TransferLoad_SendAfterCompletedSendUploadsAgainAFileWhoseContentChanged(t *testing.T) {
 	server := testhelpers.NewTransferServer(t)
 	req := testhelpers.TransferRequest(t, server.URL, "a.csv", "b.csv")
 
@@ -257,11 +273,13 @@ func TestSend_TransferLoad_SendAfterCompletedSendUploadsAllFilesAgainWithTheSame
 	firstRun := server.BinaryIDs()
 	require.Len(t, firstRun, 2)
 
+	testhelpers.WriteSendFile(t, req.Files[1].Path, "id\nchanged\n")
+
 	server.StartRun(0, false)
 	_, err = sendTransfer(t, req)
 
 	require.NoError(t, err)
-	assert.Equal(t, firstRun, server.BinaryIDs())
+	assert.Equal(t, []string{firstRun[1]}, server.BinaryIDs())
 }
 
 func TestSend_TransferLoad_SameBaseNameInTwoDirectoriesGetsTwoBinaries(t *testing.T) {

@@ -20,7 +20,8 @@ services:
 
       # OAuth2 client-credentials auth (alternative to username/password).
       # When oauth_issuer_uri is set, aether fetches a bearer token from the
-      # issuer and uses it instead of Basic Auth.
+      # issuer and uses it instead of Basic Auth. aether reads the token endpoint
+      # from {issuer}/.well-known/openid-configuration.
       # oauth_issuer_uri: "${TORCH_OAUTH_ISSUER_URI}"
       # oauth_client_id: "${TORCH_OAUTH_CLIENT_ID}"
       # oauth_client_secret: "${TORCH_OAUTH_CLIENT_SECRET}"

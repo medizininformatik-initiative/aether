@@ -872,7 +872,7 @@ func TestFHIRClient_UploadNDJSON_OAuth2Auth(t *testing.T) {
 	services.ClearOAuth2TokenCache()
 
 	// Create a mock OAuth2 server
-	oauthServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	oauthServer := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"access_token":"test-token","token_type":"Bearer","expires_in":3600}`))

@@ -916,7 +916,7 @@ func TestExecuteSendStep_OAuth2(t *testing.T) {
 	var tokenRequests int
 
 	// Mock OAuth2 token server
-	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	tokenServer := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tokenRequests++
 		assert.Equal(t, "POST", r.Method)
 		assert.Equal(t, "/protocol/openid-connect/token", r.URL.Path)
@@ -996,7 +996,7 @@ func TestExecuteSendStep_NoAuth(t *testing.T) {
 
 func TestExecuteSendStep_OAuth2TokenError(t *testing.T) {
 	// Mock OAuth2 token server that returns an error
-	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	tokenServer := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"error": "invalid_client", "error_description": "Bad credentials"}`))
 	}))
@@ -1035,7 +1035,7 @@ func TestExecuteSendStep_OAuth2TokenCaching(t *testing.T) {
 	tokenRequestCount := 0
 
 	// Mock OAuth2 token server that counts requests
-	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	tokenServer := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tokenRequestCount++
 		w.Header().Set("Content-Type", "application/json")
 		// Return a token that expires in 60 seconds (will be cached)
@@ -1098,7 +1098,7 @@ func TestExecuteSendStep_OAuth2TokenCaching(t *testing.T) {
 
 func TestExecuteSendStep_OAuth2TokenInvalidJSON(t *testing.T) {
 	// Mock OAuth2 token server that returns invalid JSON
-	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	tokenServer := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{invalid json`))
@@ -1136,7 +1136,7 @@ func TestExecuteSendStep_OAuth2TokenInvalidJSON(t *testing.T) {
 
 func TestExecuteSendStep_OAuth2TokenMissingAccessToken(t *testing.T) {
 	// Mock OAuth2 token server that returns empty access_token
-	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	tokenServer := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		// Valid JSON but missing access_token
@@ -1177,7 +1177,7 @@ func TestExecuteSendStep_OAuth2TokenShortExpiry(t *testing.T) {
 	tokenRequestCount := 0
 
 	// Mock OAuth2 token server that returns a short-lived token (expires_in <= 30)
-	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	tokenServer := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tokenRequestCount++
 		w.Header().Set("Content-Type", "application/json")
 		// Token expires in 10 seconds (will NOT be cached since <= 30)

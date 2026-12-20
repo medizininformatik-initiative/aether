@@ -17,34 +17,107 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/services"
 )
 
-func TestFetchOAuth2Token_Success(t *testing.T) {
-	// Clear cache before test
-	services.ClearOAuth2TokenCache()
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "POST", r.Method)
-		assert.Equal(t, "/protocol/openid-connect/token", r.URL.Path)
-		assert.Equal(t, "application/x-www-form-urlencoded", r.Header.Get("Content-Type"))
-
-		// Verify form data
-		err := r.ParseForm()
-		require.NoError(t, err)
-		assert.Equal(t, "client_credentials", r.Form.Get("grant_type"))
-		assert.Equal(t, "test-client", r.Form.Get("client_id"))
-		assert.Equal(t, "test-secret", r.Form.Get("client_secret"))
-
+func newOIDCServer(t *testing.T, tokenPath string, discoveries, tokens *atomic.Int32) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	var server *httptest.Server
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		discoveries.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"issuer":"` + server.URL + `","token_endpoint":"` + server.URL + tokenPath + `"}`))
+	})
+	mux.HandleFunc(tokenPath, func(w http.ResponseWriter, r *http.Request) {
+		tokens.Add(1)
+		assert.Equal(t, "POST", r.Method)
+		assert.Equal(t, "application/x-www-form-urlencoded", r.Header.Get("Content-Type"))
+		require.NoError(t, r.ParseForm())
+		assert.Equal(t, "client_credentials", r.Form.Get("grant_type"))
+		assert.Equal(t, "test-secret", r.Form.Get("client_secret"))
+		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"access_token":"test-token-123","token_type":"Bearer","expires_in":3600}`))
-	}))
-	defer server.Close()
+	})
+	server = httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server
+}
 
+func TestFetchOAuth2Token_UsesTokenEndpointFromDiscovery(t *testing.T) {
+	services.ClearOAuth2TokenCache()
+	var discoveries, tokens atomic.Int32
+	server := newOIDCServer(t, "/oauth2/v2/token", &discoveries, &tokens)
 	logger := lib.NewLogger(lib.LogLevelError)
 	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, logger)
 
 	token, err := services.FetchOAuth2Token(context.Background(), server.URL, "test-client", "test-secret", httpClient)
+
 	require.NoError(t, err)
 	assert.Equal(t, "test-token-123", token)
+	assert.EqualValues(t, 1, tokens.Load())
+}
+
+func TestFetchOAuth2Token_KeycloakPathWorksThroughDiscovery(t *testing.T) {
+	services.ClearOAuth2TokenCache()
+	var discoveries, tokens atomic.Int32
+	server := newOIDCServer(t, "/protocol/openid-connect/token", &discoveries, &tokens)
+	logger := lib.NewLogger(lib.LogLevelError)
+	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, logger)
+
+	token, err := services.FetchOAuth2Token(context.Background(), server.URL+"/", "test-client", "test-secret", httpClient)
+
+	require.NoError(t, err)
+	assert.Equal(t, "test-token-123", token)
+}
+
+func TestFetchOAuth2Token_OneDiscoveryRequestForEachIssuer(t *testing.T) {
+	services.ClearOAuth2TokenCache()
+	var discoveries, tokens atomic.Int32
+	server := newOIDCServer(t, "/token", &discoveries, &tokens)
+	logger := lib.NewLogger(lib.LogLevelError)
+	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, logger)
+
+	for _, clientID := range []string{"test-client", "other-client"} {
+		_, err := services.FetchOAuth2Token(context.Background(), server.URL, clientID, "test-secret", httpClient)
+		require.NoError(t, err)
+	}
+
+	assert.EqualValues(t, 1, discoveries.Load())
+	assert.EqualValues(t, 2, tokens.Load())
+}
+
+func TestFetchOAuth2Token_DiscoveryFailureNamesDiscoveryURL(t *testing.T) {
+	services.ClearOAuth2TokenCache()
+	var tokenCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			http.NotFound(w, r)
+			return
+		}
+		tokenCalls.Add(1)
+	}))
+	defer server.Close()
+	logger := lib.NewLogger(lib.LogLevelError)
+	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, logger)
+
+	_, err := services.FetchOAuth2Token(context.Background(), server.URL, "test-client", "test-secret", httpClient)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), server.URL+"/.well-known/openid-configuration")
+	assert.Zero(t, tokenCalls.Load())
+}
+
+func TestFetchOAuth2Token_DiscoveryWithoutTokenEndpointFails(t *testing.T) {
+	services.ClearOAuth2TokenCache()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"issuer":"x"}`))
+	}))
+	defer server.Close()
+	logger := lib.NewLogger(lib.LogLevelError)
+	httpClient := services.NewHTTPClient(5*time.Second, models.RetryConfig{MaxAttempts: 1}, models.TLSConfig{}, logger)
+
+	_, err := services.FetchOAuth2Token(context.Background(), server.URL, "test-client", "test-secret", httpClient)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "token_endpoint")
 }
 
 func TestFetchOAuth2Token_EndsWhenContextEnds(t *testing.T) {
@@ -71,7 +144,7 @@ func TestFetchOAuth2Token_CacheHit(t *testing.T) {
 	services.ClearOAuth2TokenCache()
 
 	requestCount := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestCount++
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
@@ -98,14 +171,14 @@ func TestFetchOAuth2Token_CacheHit(t *testing.T) {
 func TestFetchOAuth2Token_DifferentIssuersNoCollision(t *testing.T) {
 	services.ClearOAuth2TokenCache()
 
-	serverA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serverA := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"access_token":"token-A","token_type":"Bearer","expires_in":3600}`))
 	}))
 	defer serverA.Close()
 
-	serverB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serverB := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"access_token":"token-B","token_type":"Bearer","expires_in":3600}`))
@@ -128,7 +201,7 @@ func TestFetchOAuth2Token_DifferentIssuersNoCollision(t *testing.T) {
 func TestFetchOAuth2Token_DifferentClientsSameIssuerNoCollision(t *testing.T) {
 	services.ClearOAuth2TokenCache()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.NoError(t, r.ParseForm())
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
@@ -151,7 +224,7 @@ func TestFetchOAuth2Token_DifferentClientsSameIssuerNoCollision(t *testing.T) {
 func TestFetchOAuth2Token_ConcurrentSameKey(t *testing.T) {
 	services.ClearOAuth2TokenCache()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"access_token":"concurrent-token","token_type":"Bearer","expires_in":3600}`))
@@ -179,7 +252,7 @@ func TestFetchOAuth2Token_HTTPError(t *testing.T) {
 	// Clear cache before test
 	services.ClearOAuth2TokenCache()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"error":"invalid_client","error_description":"Client authentication failed"}`))
 	}))
@@ -197,7 +270,7 @@ func TestFetchOAuth2Token_InvalidJSON(t *testing.T) {
 	// Clear cache before test
 	services.ClearOAuth2TokenCache()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{invalid json}`))
@@ -216,7 +289,7 @@ func TestFetchOAuth2Token_MissingAccessToken(t *testing.T) {
 	// Clear cache before test
 	services.ClearOAuth2TokenCache()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		// Response without access_token
@@ -237,7 +310,7 @@ func TestFetchOAuth2Token_ShortExpiresIn(t *testing.T) {
 	services.ClearOAuth2TokenCache()
 
 	requestCount := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestCount++
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
@@ -268,7 +341,7 @@ func TestFetchOAuth2Token_CacheExpiresThirtySecondsEarly(t *testing.T) {
 	services.ClearOAuth2TokenCache()
 
 	requestCount := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestCount++
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"access_token":"tok","token_type":"Bearer","expires_in":31}`))
@@ -296,7 +369,7 @@ func TestFetchOAuth2Token_TrailingSlashInIssuerURI(t *testing.T) {
 	services.ClearOAuth2TokenCache()
 
 	var receivedPath string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		receivedPath = r.URL.Path
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
@@ -318,7 +391,7 @@ func TestClearOAuth2TokenCache(t *testing.T) {
 	// First, populate the cache
 	services.ClearOAuth2TokenCache()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"access_token":"token-to-clear","token_type":"Bearer","expires_in":3600}`))
@@ -336,7 +409,7 @@ func TestClearOAuth2TokenCache(t *testing.T) {
 
 	// Next request should hit the server again (cache was cleared)
 	requestCount := 0
-	server2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server2 := newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestCount++
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
@@ -356,7 +429,7 @@ func TestClearOAuth2TokenCache(t *testing.T) {
 // Shared by the client auth-failure tests (TORCH, DoFHIRJSON).
 func oauthTokenServer(statuses ...int) *httptest.Server {
 	var n int32
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return newTokenServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		i := int(atomic.AddInt32(&n, 1)) - 1
 		status := statuses[len(statuses)-1]
 		if i < len(statuses) {
@@ -368,5 +441,15 @@ func oauthTokenServer(statuses ...int) *httptest.Server {
 			return
 		}
 		w.WriteHeader(status)
+	}))
+}
+
+func newTokenServer(next http.Handler) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/openid-configuration" {
+			_, _ = w.Write([]byte(`{"token_endpoint":"http://` + r.Host + `/protocol/openid-connect/token"}`))
+			return
+		}
+		next.ServeHTTP(w, r)
 	}))
 }

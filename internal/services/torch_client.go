@@ -51,10 +51,6 @@ func (c *TORCHClient) SetProgressHandler(fn func(TORCHProgress)) {
 	c.progressHandler = fn
 }
 
-// defaultDownloadStallTimeout applies when TORCHConfig.DownloadStallTimeout is
-// unset (e.g. a client built directly in tests), keeping downloads bounded.
-const defaultDownloadStallTimeout = 60 * time.Second
-
 // TORCHExtractionRequest represents the FHIR Parameters resource for extraction submission
 type TORCHExtractionRequest struct {
 	ResourceType string           `json:"resourceType"`
@@ -156,10 +152,7 @@ var ErrInvalidCRTDL = fmt.Errorf("invalid CRTDL file")
 
 // NewTORCHClient creates a new TORCH client with the given configuration
 func NewTORCHClient(config models.TORCHConfig, httpClient *HTTPClient, logger *lib.Logger) *TORCHClient {
-	stallTimeout := config.DownloadStallTimeout
-	if stallTimeout <= 0 {
-		stallTimeout = defaultDownloadStallTimeout
-	}
+	stallTimeout := config.EffectiveDownloadStallTimeout()
 
 	return &TORCHClient{
 		config:         config,

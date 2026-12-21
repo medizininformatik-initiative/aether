@@ -86,10 +86,7 @@ func readStateFile(jobsBaseDir string, jobID string) ([]byte, error) {
 // later version added. Each call allocates its own default values, so a decode
 // cannot write into a value that another call shares.
 func newJobDecodeTarget() models.PipelineJob {
-	config := models.DefaultConfig()
-	// The enabled steps of a job are explicit, as in a configuration file.
-	config.Pipeline.EnabledSteps = nil
-	return models.PipelineJob{Config: config}
+	return models.PipelineJob{Config: models.DefaultConfig()}
 }
 
 // SaveJobState writes a job's state to disk with atomic write

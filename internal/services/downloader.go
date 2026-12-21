@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	neturl "net/url"
 	"os"
+	"path"
 	"path/filepath"
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
@@ -14,7 +16,7 @@ import (
 
 // DownloadFromURL downloads FHIR NDJSON files from an HTTP URL to the job's import directory
 // If compress is true, the downloaded file will be compressed with zstd
-// Supports progress tracking via progress bar
+// If showProgress is true, a spinner shows the download
 // Returns list of downloaded files and any error
 func DownloadFromURL(url string, destinationDir string, httpClient *HTTPClient, logger *lib.Logger, showProgress bool, compress bool, compressionLevel string) ([]models.FHIRDataFile, error) {
 	if err := os.MkdirAll(destinationDir, 0755); err != nil {
@@ -23,9 +25,10 @@ func DownloadFromURL(url string, destinationDir string, httpClient *HTTPClient, 
 
 	logger.Info("Downloading from URL", "url", url, "destination", destinationDir)
 
-	fileName := filepath.Base(url)
-	// filepath.Base on HTTP URLs extracts from full URL string, so it always
-	// returns a valid filename (e.g., "server.com" for "http://server.com/")
+	fileName, err := fileNameFromURL(url)
+	if err != nil {
+		return nil, err
+	}
 	if !models.IsValidFHIRFile(fileName) {
 		fileName = fileName + ".ndjson"
 	}
@@ -74,14 +77,11 @@ func DownloadFromURL(url string, destinationDir string, httpClient *HTTPClient, 
 		return nil, fmt.Errorf("download failed: %w", err)
 	}
 
-	fileInfo, statErr := os.Stat(destPath)
-	var fileSize int64
-	if statErr == nil {
-		fileSize = fileInfo.Size()
-	} else {
-		// Fallback to bytesDownloaded if stat fails (defensive)
-		fileSize = bytesDownloaded
+	fileInfo, err := os.Stat(destPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the size of the downloaded file: %w", err)
 	}
+	fileSize := fileInfo.Size()
 
 	lineCount, countErr := lib.CountResourcesInFile(destPath)
 	if countErr != nil {
@@ -103,84 +103,15 @@ func DownloadFromURL(url string, destinationDir string, httpClient *HTTPClient, 
 	return []models.FHIRDataFile{downloadedFile}, nil
 }
 
-// DownloadFromURLWithProgress downloads a file with detailed progress tracking
-// If compress is true, the downloaded file will be compressed with zstd
-// Shows progress bar with percentage, ETA, and throughput for user feedback
-func DownloadFromURLWithProgress(url string, destinationDir string, httpClient *HTTPClient, logger *lib.Logger, compress bool, compressionLevel string) ([]models.FHIRDataFile, error) {
-	if err := os.MkdirAll(destinationDir, 0755); err != nil {
-		return nil, fmt.Errorf("failed to create destination directory: %w", err)
-	}
-
-	logger.Info("Downloading from URL", "url", url)
-
-	fileName := filepath.Base(url)
-	// filepath.Base on HTTP URLs extracts from full URL string, so it always
-	// returns a valid filename (e.g., "server.com" for "http://server.com/")
-	if !models.IsValidFHIRFile(fileName) {
-		fileName = fileName + ".ndjson"
-	}
-
-	outputFileName := lib.GetCompressedFilename(fileName, compress)
-	destPath := filepath.Join(destinationDir, outputFileName)
-
-	destFile, err := os.Create(destPath)
+// fileNameFromURL returns the last element of the URL path. The query string
+// and the fragment are not part of the name. A URL with no path gives the host.
+func fileNameFromURL(rawURL string) (string, error) {
+	u, err := neturl.Parse(rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create destination file: %w", err)
+		return "", fmt.Errorf("failed to parse URL: %w", err)
 	}
-
-	var writer io.WriteCloser = destFile
-	if compress {
-		compWriter, err := lib.CreateCompressedWriter(destFile, compressionLevel)
-		if err != nil {
-			_ = destFile.Close()
-			return nil, fmt.Errorf("failed to create compressed writer: %w", err)
-		}
-		writer = compWriter
+	if name := path.Base(u.Path); u.Path != "" && name != "/" && name != "." {
+		return name, nil
 	}
-
-	spinner := ui.NewSpinner(fmt.Sprintf("Connecting to %s", url))
-	spinner.Start()
-
-	progressCallback := func(bytes int64) {
-		_ = bytes
-	}
-
-	bytesDownloaded, err := httpClient.DownloadWithProgress(url, writer, progressCallback)
-
-	// The compressed writer holds data in a buffer, so a write failure can
-	// surface at close time. Keep every close error, not just the first.
-	err = errors.Join(err, writer.Close())
-	if compress {
-		err = errors.Join(err, destFile.Close())
-	}
-	spinner.Stop(err == nil)
-
-	if err != nil {
-		_ = os.Remove(destPath)
-		return nil, fmt.Errorf("download failed: %w", err)
-	}
-
-	fileInfo, statErr := os.Stat(destPath)
-	var fileSize int64
-	if statErr == nil {
-		fileSize = fileInfo.Size()
-	} else {
-		// Fallback to bytesDownloaded if stat fails (defensive)
-		fileSize = bytesDownloaded
-	}
-
-	lineCount, _ := lib.CountResourcesInFile(destPath)
-
-	logger.Info("Download completed", "file", outputFileName, "size", fileSize, "resources", lineCount, "compressed", compress)
-
-	downloadedFile := models.FHIRDataFile{
-		FileName:   outputFileName,
-		FilePath:   outputFileName,
-		FileSize:   fileSize,
-		SourceStep: models.StepHttpImport,
-		LineCount:  lineCount,
-		CreatedAt:  lib.GetFileModTime(destPath),
-	}
-
-	return []models.FHIRDataFile{downloadedFile}, nil
+	return u.Hostname(), nil
 }

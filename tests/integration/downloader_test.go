@@ -24,9 +24,6 @@ var urlDownloads = map[string]urlDownload{
 	"DownloadFromURL": func(url, destDir string, httpClient *services.HTTPClient, logger *lib.Logger, compress bool) ([]models.FHIRDataFile, error) {
 		return services.DownloadFromURL(url, destDir, httpClient, logger, true, compress, "default")
 	},
-	"DownloadFromURLWithProgress": func(url, destDir string, httpClient *services.HTTPClient, logger *lib.Logger, compress bool) ([]models.FHIRDataFile, error) {
-		return services.DownloadFromURLWithProgress(url, destDir, httpClient, logger, compress, "default")
-	},
 }
 
 func serveBody(t *testing.T, body string) *httptest.Server {
@@ -160,4 +157,29 @@ func TestDownloadFromURL_LogsCompletionOnlyForReceivedBytes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestURLDownload_TakesFileNameFromURLPathWithoutQuery(t *testing.T) {
+	server := serveBody(t, `{"resourceType":"Patient","id":"1"}`)
+
+	files, err := services.DownloadFromURL(server.URL+"/a.ndjson?sig=x/y", t.TempDir(), services.DefaultHTTPClient(), lib.NewLogger(lib.LogLevelInfo), false, false, "")
+
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, "a.ndjson", files[0].FileName)
+}
+
+func TestURLDownload_FailsWhenTheFileCannotBeStatted(t *testing.T) {
+	destDir := t.TempDir()
+	destPath := filepath.Join(destDir, "Patient.ndjson")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = os.Remove(destPath)
+		_, _ = w.Write([]byte(`{"resourceType":"Patient","id":"1"}`))
+	}))
+	t.Cleanup(server.Close)
+
+	files, err := services.DownloadFromURL(server.URL+"/Patient.ndjson", destDir, services.DefaultHTTPClient(), lib.NewLogger(lib.LogLevelInfo), false, false, "")
+
+	require.Error(t, err)
+	assert.Nil(t, files)
 }

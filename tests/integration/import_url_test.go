@@ -209,7 +209,7 @@ func TestDownloadFromURL_WithProgress(t *testing.T) {
 	httpClient := services.DefaultHTTPClient()
 
 	// Execute download with progress (using internal function)
-	downloadedFiles, err := services.DownloadFromURLWithProgress(server.URL+"/large.ndjson", destDir, httpClient, logger, false, "")
+	downloadedFiles, err := services.DownloadFromURL(server.URL+"/large.ndjson", destDir, httpClient, logger, true, false, "")
 
 	// Verify results
 	assert.NoError(t, err, "Download should succeed")
@@ -454,8 +454,8 @@ func TestDownloadFromURL_WithCompression_AllLevels(t *testing.T) {
 	}
 }
 
-// TestDownloadFromURLWithProgress_WithCompression verifies progress download with compression
-func TestDownloadFromURLWithProgress_WithCompression(t *testing.T) {
+// TestDownloadFromURLShowingProgress_WithCompression verifies progress download with compression
+func TestDownloadFromURLShowingProgress_WithCompression(t *testing.T) {
 	// Create test server with larger content
 	testContent := make([]byte, 10000) // 10KB of data
 	for i := range testContent {
@@ -475,7 +475,7 @@ func TestDownloadFromURLWithProgress_WithCompression(t *testing.T) {
 	httpClient := services.DefaultHTTPClient()
 
 	// Execute download with progress and compression
-	downloadedFiles, err := services.DownloadFromURLWithProgress(server.URL+"/large.ndjson", destDir, httpClient, logger, true, "default")
+	downloadedFiles, err := services.DownloadFromURL(server.URL+"/large.ndjson", destDir, httpClient, logger, true, true, "default")
 
 	// Verify results
 	assert.NoError(t, err, "Download should succeed")
@@ -619,9 +619,9 @@ func TestDownloadFromURL_LargeContentWithProgress(t *testing.T) {
 	assert.Equal(t, 100, downloadedFiles[0].LineCount, "Should count 100 resources")
 }
 
-// TestDownloadFromURLWithProgress_AllPaths verifies all code paths in DownloadFromURLWithProgress
+// TestDownloadFromURLShowingProgress_AllPaths verifies all code paths in DownloadFromURLShowingProgress
 // (covers lines 150-210 in downloader.go)
-func TestDownloadFromURLWithProgress_AllPaths(t *testing.T) {
+func TestDownloadFromURLShowingProgress_AllPaths(t *testing.T) {
 	testContent := `{"resourceType":"Patient","id":"1"}`
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -636,7 +636,7 @@ func TestDownloadFromURLWithProgress_AllPaths(t *testing.T) {
 	httpClient := services.DefaultHTTPClient()
 
 	// Test without compression
-	downloadedFiles, err := services.DownloadFromURLWithProgress(server.URL+"/Patient.ndjson", destDir, httpClient, logger, false, "")
+	downloadedFiles, err := services.DownloadFromURL(server.URL+"/Patient.ndjson", destDir, httpClient, logger, true, false, "")
 	assert.NoError(t, err)
 	require.Len(t, downloadedFiles, 1)
 	assert.Equal(t, "Patient.ndjson", downloadedFiles[0].FileName)
@@ -675,9 +675,9 @@ func TestDownloadFromURL_FailedDownload(t *testing.T) {
 	}
 }
 
-// TestDownloadFromURLWithProgress_WithCompressionError verifies error path
+// TestDownloadFromURLShowingProgress_WithCompressionError verifies error path
 // (covers lines 161-165 compression writer creation with progress)
-func TestDownloadFromURLWithProgress_WithCompressionError(t *testing.T) {
+func TestDownloadFromURLShowingProgress_WithCompressionError(t *testing.T) {
 	testContent := `{"resourceType":"Patient","id":"1"}`
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -692,7 +692,7 @@ func TestDownloadFromURLWithProgress_WithCompressionError(t *testing.T) {
 	httpClient := services.DefaultHTTPClient()
 
 	// Test with compression enabled - should work with any valid level
-	downloadedFiles, err := services.DownloadFromURLWithProgress(server.URL+"/Patient.ndjson", destDir, httpClient, logger, true, "best")
+	downloadedFiles, err := services.DownloadFromURL(server.URL+"/Patient.ndjson", destDir, httpClient, logger, true, true, "best")
 	assert.NoError(t, err)
 	require.Len(t, downloadedFiles, 1)
 	assert.Equal(t, "Patient.ndjson.zst", downloadedFiles[0].FileName)
@@ -770,9 +770,9 @@ func TestDownloadFromURL_CreateFileFailure(t *testing.T) {
 	assert.Nil(t, downloadedFiles, "Should not return files on error")
 }
 
-// TestDownloadFromURLWithProgress_MkdirAllFailure verifies error when destination directory cannot be created
+// TestDownloadFromURLShowingProgress_MkdirAllFailure verifies error when destination directory cannot be created
 // (covers lines 118-120 in downloader.go)
-func TestDownloadFromURLWithProgress_MkdirAllFailure(t *testing.T) {
+func TestDownloadFromURLShowingProgress_MkdirAllFailure(t *testing.T) {
 	// Skip if running as root
 	if os.Getuid() == 0 {
 		t.Skip("Skipping permission test when running as root")
@@ -796,7 +796,7 @@ func TestDownloadFromURLWithProgress_MkdirAllFailure(t *testing.T) {
 	httpClient := services.DefaultHTTPClient()
 
 	// Execute download with progress
-	downloadedFiles, err := services.DownloadFromURLWithProgress(server.URL+"/Patient.ndjson", destDir, httpClient, logger, false, "")
+	downloadedFiles, err := services.DownloadFromURL(server.URL+"/Patient.ndjson", destDir, httpClient, logger, true, false, "")
 
 	// Verify error
 	assert.Error(t, err, "Should fail when destination directory cannot be created")
@@ -804,9 +804,9 @@ func TestDownloadFromURLWithProgress_MkdirAllFailure(t *testing.T) {
 	assert.Nil(t, downloadedFiles, "Should not return files on error")
 }
 
-// TestDownloadFromURLWithProgress_CreateFileFailure verifies error when destination file cannot be created
+// TestDownloadFromURLShowingProgress_CreateFileFailure verifies error when destination file cannot be created
 // (covers lines 135-138 in downloader.go)
-func TestDownloadFromURLWithProgress_CreateFileFailure(t *testing.T) {
+func TestDownloadFromURLShowingProgress_CreateFileFailure(t *testing.T) {
 	// Skip if running as root
 	if os.Getuid() == 0 {
 		t.Skip("Skipping permission test when running as root")
@@ -829,7 +829,7 @@ func TestDownloadFromURLWithProgress_CreateFileFailure(t *testing.T) {
 	httpClient := services.DefaultHTTPClient()
 
 	// Execute download with progress
-	downloadedFiles, err := services.DownloadFromURLWithProgress(server.URL+"/Patient.ndjson", destDir, httpClient, logger, false, "")
+	downloadedFiles, err := services.DownloadFromURL(server.URL+"/Patient.ndjson", destDir, httpClient, logger, true, false, "")
 
 	// Verify error
 	assert.Error(t, err, "Should fail when file cannot be created")
@@ -891,9 +891,9 @@ func TestDownloadFromURL_FileStatFallback(t *testing.T) {
 	assert.Greater(t, downloadedFiles[0].FileSize, int64(0))
 }
 
-// TestDownloadFromURLWithProgress_FileStatFallback verifies fallback in progress version
+// TestDownloadFromURLShowingProgress_FileStatFallback verifies fallback in progress version
 // (covers lines 174-180 in downloader.go)
-func TestDownloadFromURLWithProgress_FileStatFallback(t *testing.T) {
+func TestDownloadFromURLShowingProgress_FileStatFallback(t *testing.T) {
 	testContent := `{"resourceType":"Patient","id":"1"}`
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -907,7 +907,7 @@ func TestDownloadFromURLWithProgress_FileStatFallback(t *testing.T) {
 	logger := lib.NewLogger(lib.LogLevelInfo)
 	httpClient := services.DefaultHTTPClient()
 
-	downloadedFiles, err := services.DownloadFromURLWithProgress(server.URL+"/Patient.ndjson", destDir, httpClient, logger, false, "")
+	downloadedFiles, err := services.DownloadFromURL(server.URL+"/Patient.ndjson", destDir, httpClient, logger, true, false, "")
 
 	assert.NoError(t, err)
 	require.Len(t, downloadedFiles, 1)
@@ -964,9 +964,9 @@ func TestDownloadFromURL_WithCompressionCloseError(t *testing.T) {
 	assert.True(t, lib.IsCompressedFile(downloadedFiles[0].FileName))
 }
 
-// TestDownloadFromURLWithProgress_WithCompressionCloseError verifies writer close path with compression
+// TestDownloadFromURLShowingProgress_WithCompressionCloseError verifies writer close path with compression
 // (covers lines 160-167 in downloader.go)
-func TestDownloadFromURLWithProgress_WithCompressionCloseError(t *testing.T) {
+func TestDownloadFromURLShowingProgress_WithCompressionCloseError(t *testing.T) {
 	testContent := `{"resourceType":"Patient","id":"1"}`
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -981,7 +981,7 @@ func TestDownloadFromURLWithProgress_WithCompressionCloseError(t *testing.T) {
 	httpClient := services.DefaultHTTPClient()
 
 	// Download with compression - close paths should execute
-	downloadedFiles, err := services.DownloadFromURLWithProgress(server.URL+"/Patient.ndjson", destDir, httpClient, logger, true, "default")
+	downloadedFiles, err := services.DownloadFromURL(server.URL+"/Patient.ndjson", destDir, httpClient, logger, true, true, "default")
 
 	assert.NoError(t, err)
 	require.Len(t, downloadedFiles, 1)
@@ -1018,9 +1018,9 @@ func TestDownloadFromURL_FailedDownloadWithCompression(t *testing.T) {
 	}
 }
 
-// TestDownloadFromURLWithProgress_FailedWithCompression verifies cleanup with compression on failure
+// TestDownloadFromURLShowingProgress_FailedWithCompression verifies cleanup with compression on failure
 // This tests the close paths (lines 160-166) when err != nil
-func TestDownloadFromURLWithProgress_FailedWithCompression(t *testing.T) {
+func TestDownloadFromURLShowingProgress_FailedWithCompression(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", "10000")
 		w.WriteHeader(http.StatusOK)
@@ -1038,7 +1038,7 @@ func TestDownloadFromURLWithProgress_FailedWithCompression(t *testing.T) {
 	httpClient := services.DefaultHTTPClient()
 
 	url := server.URL + "/Patient.ndjson"
-	_, err := services.DownloadFromURLWithProgress(url, destDir, httpClient, logger, true, "default")
+	_, err := services.DownloadFromURL(url, destDir, httpClient, logger, true, true, "default")
 
 	if err != nil {
 		files, _ := filepath.Glob(filepath.Join(destDir, "*.ndjson.zst"))
@@ -1047,15 +1047,15 @@ func TestDownloadFromURLWithProgress_FailedWithCompression(t *testing.T) {
 }
 
 // =============================================
-// Filename Fallback Edge Cases for DownloadFromURLWithProgress
+// Filename Fallback Edge Cases for DownloadFromURLShowingProgress
 // Note: Lines 26-28 and 125-127 (fileName == "/" || fileName == ".") are unreachable
 // with HTTP URLs since filepath.Base extracts hostname, not path.
 // These tests cover the achievable paths.
 // =============================================
 
-// TestDownloadFromURLWithProgress_NoExtensionFallback verifies .ndjson is added for files without extension
+// TestDownloadFromURLShowingProgress_NoExtensionFallback verifies .ndjson is added for files without extension
 // (covers lines 128-130 in downloader.go)
-func TestDownloadFromURLWithProgress_NoExtensionFallback(t *testing.T) {
+func TestDownloadFromURLShowingProgress_NoExtensionFallback(t *testing.T) {
 	testContent := `{"resourceType":"Patient","id":"1"}`
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1070,16 +1070,16 @@ func TestDownloadFromURLWithProgress_NoExtensionFallback(t *testing.T) {
 	httpClient := services.DefaultHTTPClient()
 
 	// URL without .ndjson extension
-	downloadedFiles, err := services.DownloadFromURLWithProgress(server.URL+"/mydata", destDir, httpClient, logger, false, "")
+	downloadedFiles, err := services.DownloadFromURL(server.URL+"/mydata", destDir, httpClient, logger, true, false, "")
 
 	assert.NoError(t, err)
 	require.Len(t, downloadedFiles, 1)
 	assert.Equal(t, "mydata.ndjson", downloadedFiles[0].FileName, "Should add .ndjson extension")
 }
 
-// TestDownloadFromURLWithProgress_NoExtensionWithCompression verifies .ndjson.zst for files without extension
+// TestDownloadFromURLShowingProgress_NoExtensionWithCompression verifies .ndjson.zst for files without extension
 // (covers lines 128-130 + compression path in downloader.go)
-func TestDownloadFromURLWithProgress_NoExtensionWithCompression(t *testing.T) {
+func TestDownloadFromURLShowingProgress_NoExtensionWithCompression(t *testing.T) {
 	testContent := `{"resourceType":"Patient","id":"1"}`
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1094,7 +1094,7 @@ func TestDownloadFromURLWithProgress_NoExtensionWithCompression(t *testing.T) {
 	httpClient := services.DefaultHTTPClient()
 
 	// URL without .ndjson extension + compression
-	downloadedFiles, err := services.DownloadFromURLWithProgress(server.URL+"/mydata", destDir, httpClient, logger, true, "default")
+	downloadedFiles, err := services.DownloadFromURL(server.URL+"/mydata", destDir, httpClient, logger, true, true, "default")
 
 	assert.NoError(t, err)
 	require.Len(t, downloadedFiles, 1)

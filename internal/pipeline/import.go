@@ -130,10 +130,7 @@ func importHTTP(ctx *StepContext, httpClient *services.HTTPClient, importDir str
 		return nil, err
 	}
 	ctx.Logger.Info("Downloading from URL", "source", job.InputSource, "compress", compression.Enabled)
-	if ctx.ShowProgress {
-		return services.DownloadFromURLWithProgress(job.InputSource, importDir, httpClient, ctx.Logger, compression.Enabled, compression.Level)
-	}
-	return services.DownloadFromURL(job.InputSource, importDir, httpClient, ctx.Logger, false, compression.Enabled, compression.Level)
+	return services.DownloadFromURL(job.InputSource, importDir, httpClient, ctx.Logger, ctx.ShowProgress, compression.Enabled, compression.Level)
 }
 
 // importTORCH polls a TORCH result URL directly. Otherwise it submits the CRTDL

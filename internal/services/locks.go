@@ -3,7 +3,9 @@ package services
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
@@ -58,4 +60,114 @@ func (jl *JobLock) writeLockInfo() error {
 	_, _ = jl.lockFile.Seek(0, 0)
 	_, _ = jl.lockFile.WriteString(lockInfo)
 	return jl.lockFile.Sync()
+}
+
+// AcquireJobLock takes an exclusive lock for a job.
+// The job directory must exist: the lock does not create it.
+// If another process holds the lock, the error wraps ErrJobLocked.
+// The lock is released when the JobLock is released or the process exits.
+func AcquireJobLock(jobsDir string, jobID string, logger *lib.Logger) (*JobLock, error) {
+	jobDir := GetJobDir(jobsDir, jobID)
+	lockPath := filepath.Join(jobDir, ".lock")
+
+	if _, err := os.Stat(jobDir); err != nil {
+		return nil, fmt.Errorf("job %s does not exist: %w", jobID, err)
+	}
+
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0644)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open lock file: %w", err)
+	}
+
+	var acquired bool
+	for attempt := range lockRetries {
+		acquired, err = tryLock(lockFile)
+		if acquired || err != nil {
+			break
+		}
+		if attempt < lockRetries-1 {
+			time.Sleep(lockRetryInterval)
+		}
+	}
+	if !acquired {
+		_ = lockFile.Close()
+		if err != nil {
+			return nil, fmt.Errorf("failed to acquire lock: %w", err)
+		}
+		return nil, fmt.Errorf("job %s is locked by another process: %w", jobID, ErrJobLocked)
+	}
+
+	lock := &JobLock{
+		jobID:    jobID,
+		lockFile: lockFile,
+		lockPath: lockPath,
+		logger:   logger,
+	}
+
+	if err := lock.writeLockInfo(); err != nil {
+		logger.Warn("Failed to write lock info", "job_id", jobID, "error", err)
+	}
+
+	logger.Debug("Acquired job lock", "job_id", jobID, "pid", os.Getpid())
+
+	return lock, nil
+}
+
+// Release releases the job lock.
+// Call it when the job operations are complete.
+func (jl *JobLock) Release() error {
+	if jl.lockFile == nil {
+		return nil
+	}
+
+	if err := unlock(jl.lockFile); err != nil {
+		jl.logger.Warn("Failed to release lock", "job_id", jl.jobID, "error", err)
+	}
+
+	if err := jl.lockFile.Close(); err != nil {
+		jl.logger.Warn("Failed to close lock file", "job_id", jl.jobID, "error", err)
+		return err
+	}
+
+	jl.logger.Debug("Released job lock", "job_id", jl.jobID, "pid", os.Getpid())
+	jl.lockFile = nil
+
+	return nil
+}
+
+// IsJobLocked checks if any process holds the lock of a job.
+// It takes the lock for a very short time to find out if the lock is free, and
+// then releases it. AcquireJobLock retries, thus this probe does not make a
+// concurrent acquisition fail. It returns an error if the check itself fails.
+func IsJobLocked(jobsDir string, jobID string) (bool, error) {
+	lockPath := filepath.Join(GetJobDir(jobsDir, jobID), ".lock")
+
+	if _, err := os.Stat(lockPath); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to check lock file: %w", err)
+	}
+
+	lockFile, err := os.Open(lockPath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to open lock file: %w", err)
+	}
+	defer func() {
+		_ = lockFile.Close()
+	}()
+
+	acquired, err := tryLock(lockFile)
+	if err != nil {
+		return false, fmt.Errorf("failed to test lock: %w", err)
+	}
+	if !acquired {
+		return true, nil
+	}
+
+	_ = unlock(lockFile)
+	return false, nil
 }

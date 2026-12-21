@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -18,6 +19,9 @@ const (
 	lockRetries       = 20
 	lockRetryInterval = 5 * time.Millisecond
 )
+
+// ErrJobLocked is the error of AcquireJobLock when another process holds the lock.
+var ErrJobLocked = errors.New("job is locked")
 
 // JobLock represents a file lock for a specific job
 // Prevents concurrent modification of job state by multiple processes

@@ -427,14 +427,14 @@ func createStartJob(config *models.ProjectConfig, crtdlPath, inputSource string,
 // runStartJob holds the job lock and runs the job until it completes, pauses
 // or fails.
 func runStartJob(config *models.ProjectConfig, job *models.PipelineJob, logger *lib.Logger, lookup *services.LookupFile) error {
-	stopRequested := services.NewStopRequestCheck(config.JobsDir, job.JobID)
-	lock, err := services.AcquireJobLock(config.JobsDir, job.JobID, logger)
+	locked, err := lockAndLoadJob(config.JobsDir, job.JobID, "start pipeline", logger)
 	if err != nil {
-		return fmt.Errorf("cannot start pipeline: %w\n\nAnother process may be working on this job", err)
+		return err
 	}
-	defer releaseJobLock(lock, logger)
+	defer locked.release(logger)
+	stopRequested := locked.stopRequested
 
-	startedJob := pipeline.StartJob(job)
+	startedJob := pipeline.StartJob(locked.job)
 
 	if err := pipeline.UpdateJob(config.JobsDir, startedJob); err != nil {
 		return fmt.Errorf("failed to update job state: %w", err)
@@ -531,15 +531,15 @@ func runPipelineContinue(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	stopRequested := services.NewStopRequestCheck(config.JobsDir, jobID)
-	lock, err := acquireJobLock(config.JobsDir, jobID, logger)
+	locked, err := lockAndLoadJob(config.JobsDir, jobID, "continue pipeline", logger)
 	if err != nil {
-		return fmt.Errorf("cannot continue pipeline: %w\n\nAnother process may be working on this job. Wait for it to complete or check its status with 'pipeline status'", err)
+		return err
 	}
-	defer releaseJobLock(lock, logger)
+	defer locked.release(logger)
+	stopRequested := locked.stopRequested
 
-	job, err := reloadAndFinishPendingClean(config, jobID)
-	if err != nil {
+	job := locked.job
+	if err := finishPendingClean(job, config); err != nil {
 		return err
 	}
 
@@ -553,20 +553,6 @@ func runPipelineContinue(cmd *cobra.Command, args []string) error {
 	defer installStopTriggers(config.JobsDir, jobID, stopRequested, logger)()
 
 	return runLoopAndReport(job, logger, lookup)
-}
-
-// reloadAndFinishPendingClean loads the job again with the lock held, because
-// another process can change it until the lock is held, and completes a
-// deletion that an earlier --clean run did not finish.
-func reloadAndFinishPendingClean(config *models.ProjectConfig, jobID string) (*models.PipelineJob, error) {
-	job, err := pipeline.LoadJob(config.JobsDir, jobID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load job: %w", err)
-	}
-	if err := finishPendingClean(job, config); err != nil {
-		return nil, err
-	}
-	return job, nil
 }
 
 // preflightAndResume runs the preflight of the job and then resumes its

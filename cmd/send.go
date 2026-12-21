@@ -180,7 +180,7 @@ func (j *sendJob) run(cmd *cobra.Command) error {
 
 	lock, err := services.AcquireJobLock(j.config.JobsDir, j.id, logger)
 	if err != nil {
-		return fmt.Errorf("cannot send: %w\n\nAnother process may be working on this job", err)
+		return lockError("send", err)
 	}
 	defer func() {
 		if err := lock.Release(); err != nil {

@@ -206,7 +206,7 @@ func TestRunJobRun_ReportsUnknownJob(t *testing.T) {
 	err := runJobRun(jobRunCmd, []string{configPath, "absent"})
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to load job")
+	assert.Contains(t, err.Error(), "job absent does not exist")
 }
 
 func TestRunJobRun_RequiresCompletedPrerequisite(t *testing.T) {

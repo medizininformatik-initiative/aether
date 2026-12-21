@@ -364,15 +364,15 @@ func stopJob(
 		return fmt.Errorf("failed to load job: %w", err)
 	}
 
-	lock, err := services.AcquireJobLock(jobsDir, jobID, logger)
-	if err != nil {
+	lock, err := acquireJobLock(jobsDir, jobID, logger)
+	if errors.Is(err, services.ErrJobLocked) {
 		if err := stopRunningJob(jobsDir, jobID, wait, poll); err != nil {
 			return err
 		}
-		lock, err = services.AcquireJobLock(jobsDir, jobID, logger)
-		if err != nil {
-			return fmt.Errorf("failed to lock job %s to stop it: %w", jobID, err)
-		}
+		lock, err = acquireJobLock(jobsDir, jobID, logger)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to lock job %s to stop it: %w", jobID, err)
 	}
 	defer releaseJobLock(lock, logger)
 
@@ -442,13 +442,7 @@ func reportCancelledTORCHJob(out io.Writer, jobsDir string, jobID string) {
 		job.CancelledTORCHJobID)
 }
 
-// acquireJobLock takes the job lock for job run. Tests replace it to change the
-// job between the first load and the lock.
-var acquireJobLock = services.AcquireJobLock
-
-// loadRunTarget validates the step flag, loads the config file, and checks that
-// the job exists. The lock creates the job directory, so a job ID that names no
-// job must stop before the lock.
+// loadRunTarget validates the step flag and loads the config file.
 func loadRunTarget(cfgPath, jobID string) (models.StepName, *models.ProjectConfig, error) {
 	stepName, err := validateStepName(stepFlag)
 	if err != nil {
@@ -458,17 +452,13 @@ func loadRunTarget(cfgPath, jobID string) (models.StepName, *models.ProjectConfi
 	if err != nil {
 		return "", nil, err
 	}
-	if _, err := pipeline.LoadJob(config.JobsDir, jobID); err != nil {
-		return "", nil, fmt.Errorf("failed to load job: %w", err)
-	}
 	return stepName, config, nil
 }
 
-// loadCheckedJob loads the job, finishes a pending clean, refuses a blocked
-// run, and announces a --clean. The caller holds the job lock.
-func loadCheckedJob(out io.Writer, config *models.ProjectConfig, jobID string, stepName models.StepName, requested func() bool) (*models.PipelineJob, error) {
-	job, err := loadRunnableJob(config, jobID, stepName)
-	if err != nil {
+// checkLockedJob checks the job that the caller holds the lock of. It finishes
+// a pending clean, refuses a blocked run, and announces a --clean.
+func checkLockedJob(out io.Writer, config *models.ProjectConfig, job *models.PipelineJob, stepName models.StepName, requested func() bool) (*models.PipelineJob, error) {
+	if err := checkRunnableJob(config, job, stepName); err != nil {
 		return nil, err
 	}
 	if err := finishPendingClean(job, config); err != nil {
@@ -491,9 +481,6 @@ func warnIfForceUsed(w io.Writer) {
 	}
 }
 
-// newStopRequestCheck is a variable so that tests can replace the stop request check.
-var newStopRequestCheck = services.NewStopRequestCheck
-
 func runJobRun(cmd *cobra.Command, args []string) error {
 	warnIfForceUsed(cmd.ErrOrStderr())
 	cfgPath := args[0]
@@ -507,16 +494,14 @@ func runJobRun(cmd *cobra.Command, args []string) error {
 	logger := lib.NewLogger(commandLogLevel())
 	defer func() { _ = logger.Close() }()
 
-	stopRequested := newStopRequestCheck(config.JobsDir, jobID)
-	lock, err := acquireJobLock(config.JobsDir, jobID, logger)
+	locked, err := lockAndLoadJob(config.JobsDir, jobID, "execute step", logger)
 	if err != nil {
-		return fmt.Errorf("cannot execute step: %w\n\nAnother process may be working on this job. Wait for it to complete or check its status with 'pipeline status'", err)
+		return err
 	}
-	defer releaseJobLock(lock, logger)
+	defer locked.release(logger)
+	stopRequested := locked.stopRequested
 
-	// Another process can change the job until the lock is held, so the job
-	// loads and the checks run only with the lock.
-	job, err := loadCheckedJob(cmd.OutOrStdout(), config, jobID, stepName, stopRequested)
+	job, err := checkLockedJob(cmd.OutOrStdout(), config, locked.job, stepName, stopRequested)
 	if err != nil {
 		return err
 	}
@@ -634,30 +619,22 @@ func loadRunConfig(cfgPath string, stepName models.StepName) (*models.ProjectCon
 	return config, nil
 }
 
-// loadRunnableJob loads the job. It checks that the steps of the job agree
-// with config, that the prerequisite step is completed and that an import step
-// accepts the input type of the job. The caller holds the job lock.
-func loadRunnableJob(config *models.ProjectConfig, jobID string, stepName models.StepName) (*models.PipelineJob, error) {
-	job, err := pipeline.LoadJob(config.JobsDir, jobID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load job: %w", err)
-	}
-
+// checkRunnableJob checks that the steps of the job agree with config, that the
+// prerequisite step is completed and that an import step accepts the input type
+// of the job. The caller holds the job lock.
+func checkRunnableJob(config *models.ProjectConfig, job *models.PipelineJob, stepName models.StepName) error {
 	// The job loaded from this directory, so it is authoritative: a stored
 	// relative jobs_dir resolves against the working directory of an earlier run.
 	job.Config.JobsDir = config.JobsDir
 
 	if err := checkJobFitsConfig(config, job); err != nil {
-		return nil, err
+		return err
 	}
 
 	fmt.Printf("Job: %s\n", job.JobID)
 	fmt.Printf("Executing step: %s\n\n", stepName)
 
-	if err := checkStepCanRun(job, stepName); err != nil {
-		return nil, err
-	}
-	return job, nil
+	return checkStepCanRun(job, stepName)
 }
 
 // checkStepCanRun checks the prerequisite step, and for an import step the

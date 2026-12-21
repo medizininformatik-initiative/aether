@@ -27,6 +27,7 @@ func TestEffectiveJobStatus_InProgressWithLiveProcess(t *testing.T) {
 	jobsDir := t.TempDir()
 	job := models.PipelineJob{JobID: "job-1", Status: models.JobStatusInProgress}
 
+	mustCreateJobDir(t, jobsDir, job.JobID)
 	lock, err := AcquireJobLock(jobsDir, job.JobID, testLockLogger())
 	require.NoError(t, err)
 	defer func() { _ = lock.Release() }()
@@ -77,6 +78,7 @@ func TestEffectiveJobStatusText_LiveProcess(t *testing.T) {
 	jobsDir := t.TempDir()
 	job := models.PipelineJob{JobID: "job-1", Status: models.JobStatusInProgress}
 
+	mustCreateJobDir(t, jobsDir, job.JobID)
 	lock, err := AcquireJobLock(jobsDir, job.JobID, testLockLogger())
 	require.NoError(t, err)
 	defer func() { _ = lock.Release() }()

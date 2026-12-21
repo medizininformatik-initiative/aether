@@ -58,6 +58,27 @@ func TestStopJob_EndedJobIsAnError(t *testing.T) {
 	assert.Equal(t, models.JobStatusCompleted, jobStatus(t, jobsDir))
 }
 
+func TestStopJob_DoesNotAskAProcessToStopWhenTheLockFailsForAnotherReason(t *testing.T) {
+	jobsDir := persistRunningJob(t)
+	require.NoError(t, os.Mkdir(filepath.Join(services.GetJobDir(jobsDir, watcherTestJobID), ".lock"), 0o755))
+	var out bytes.Buffer
+	attempts := 0
+	acquire := acquireJobLock
+	t.Cleanup(func() { acquireJobLock = acquire })
+	acquireJobLock = func(dir, id string, logger *lib.Logger) (*services.JobLock, error) {
+		attempts++
+		return acquire(dir, id, logger)
+	}
+
+	err := stopJob(jobsDir, "aether.yaml", watcherTestJobID, 50*time.Millisecond, 10*time.Millisecond, &out, stopTestLogger())
+
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, services.ErrJobLocked)
+	assert.Contains(t, err.Error(), "failed to lock job")
+	assert.Equal(t, 1, attempts, "a lock failure that is not a lock held by a process must not start the stop request")
+	assert.Equal(t, models.JobStatusInProgress, jobStatus(t, jobsDir))
+}
+
 func ptr[T any](v T) *T { return &v }
 
 // holdLockUntilStopRequest simulates the process that runs the job. It holds the

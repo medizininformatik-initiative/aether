@@ -16,15 +16,14 @@ import (
 
 // TestImportStepAcceptsInputType pins the step-centric parity mapping: the
 // import method is chosen by step name, and each method only handles a subset of
-// input types. InputTypeLocal is deliberately accepted by both torch (its
-// CRTDL-submission default) and local_import.
+// input types.
 func TestImportStepAcceptsInputType(t *testing.T) {
 	cases := []struct {
 		step   models.StepName
 		input  models.InputType
 		accept bool
 	}{
-		{models.StepTorchImport, models.InputTypeLocal, true},
+		{models.StepTorchImport, models.InputTypeLocal, false},
 		{models.StepTorchImport, models.InputTypeCRTDL, true},
 		{models.StepTorchImport, models.InputTypeTORCHURL, true},
 		{models.StepTorchImport, models.InputTypeHTTP, false},
@@ -99,7 +98,7 @@ func TestCreateJob_RejectsSourceStepCannotAccept(t *testing.T) {
 // an unsupported import step name.
 func TestAcceptedInputTypes(t *testing.T) {
 	assert.Equal(t,
-		[]models.InputType{models.InputTypeLocal, models.InputTypeCRTDL, models.InputTypeTORCHURL},
+		[]models.InputType{models.InputTypeCRTDL, models.InputTypeTORCHURL},
 		models.AcceptedInputTypes(models.StepTorchImport))
 	assert.Equal(t, []models.InputType{models.InputTypeLocal}, models.AcceptedInputTypes(models.StepLocalImport))
 	assert.Equal(t, []models.InputType{models.InputTypeHTTP}, models.AcceptedInputTypes(models.StepHttpImport))

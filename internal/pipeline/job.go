@@ -33,22 +33,22 @@ const cohortFileName = "cohort.txt"
 //
 // Returns the created job with initialized steps.
 func CreateJob(jobID string, inputSource string, crtdlPath string, config models.ProjectConfig, logger *lib.Logger, opts ...JobOption) (*models.PipelineJob, error) {
-	inputType, err := detectJobInputType(inputSource, config.Services.LocalImport.Dir, logger)
-	if err != nil {
-		return nil, err
-	}
-
-	initialStep := firstImportStep(config.Pipeline.EnabledSteps)
+	initialStep := models.FirstImportStep(config.Pipeline.EnabledSteps)
 	if initialStep == "" {
 		return nil, fmt.Errorf("no import step enabled in pipeline configuration")
 	}
 
 	logger.Info("Determined initial step from config", "step", initialStep)
 
+	inputType, err := detectJobInputType(inputSource, initialStep, config.Services.LocalImport.Dir, logger)
+	if err != nil {
+		return nil, err
+	}
+
 	// Reject a provided source whose detected type the enabled import step cannot
-	// handle, so a mismatched job is never created. An empty source is the torch/
-	// local default placeholder, not a user-chosen type, so it is not cross-checked
-	// here; the import step's own validation reports a missing source clearly.
+	// handle, so a mismatched job is never created. The type of an empty source
+	// comes from the import step, so it needs no check; the import step's own
+	// validation reports a missing source clearly.
 	if inputSource != "" && !models.ImportStepAcceptsInputType(initialStep, inputType) {
 		return nil, fmt.Errorf("input %q was detected as %s, which the enabled import step %q does not accept (accepts %v)", inputSource, inputType, initialStep, models.AcceptedInputTypes(initialStep))
 	}
@@ -108,8 +108,11 @@ func WithCohort(content []byte) JobOption {
 
 // detectJobInputType derives the input type from the provided source. An empty
 // source means torch_import submits the CRTDL, or local_import uses
-// localImportDir.
-func detectJobInputType(inputSource string, localImportDir string, logger *lib.Logger) (models.InputType, error) {
+// localImportDir. The type of the CRTDL submission is InputTypeCRTDL.
+func detectJobInputType(inputSource string, initialStep models.StepName, localImportDir string, logger *lib.Logger) (models.InputType, error) {
+	if inputSource == "" && initialStep == models.StepTorchImport {
+		return models.InputTypeCRTDL, nil
+	}
 	if inputSource == "" {
 		logger.Info("No input source provided, using local import from config", "dir", localImportDir)
 		return models.InputTypeLocal, nil
@@ -122,22 +125,12 @@ func detectJobInputType(inputSource string, localImportDir string, logger *lib.L
 	return inputType, nil
 }
 
-// firstImportStep returns the first enabled import step, or "" when none is enabled.
-func firstImportStep(steps []models.StepName) models.StepName {
-	for _, step := range steps {
-		if len(models.AcceptedInputTypes(step)) > 0 {
-			return step
-		}
-	}
-	return ""
-}
-
 // SubmitsCRTDLToTORCH reports whether a job with these steps and this input
 // sends its CRTDL to TORCH: the first import step is torch and the input is not
 // a TORCH result URL. A detection error counts as no TORCH result URL, because
 // later checks report it.
 func SubmitsCRTDLToTORCH(steps []models.StepName, inputSource string) bool {
-	if firstImportStep(steps) != models.StepTorchImport {
+	if models.FirstImportStep(steps) != models.StepTorchImport {
 		return false
 	}
 	if inputSource == "" {

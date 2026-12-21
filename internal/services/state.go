@@ -55,6 +55,14 @@ func LoadJobState(jobsBaseDir string, jobID string) (*models.PipelineJob, error)
 		return nil, fmt.Errorf("failed to parse job state: %w", err)
 	}
 
+	// A torch job without an input source was saved with the local_directory
+	// type. The import step does not accept that type, so the job gets the type
+	// of its CRTDL submission.
+	if job.InputSource == "" && job.InputType == models.InputTypeLocal &&
+		models.FirstImportStep(job.Config.Pipeline.EnabledSteps) == models.StepTorchImport {
+		job.InputType = models.InputTypeCRTDL
+	}
+
 	// Backfill CRTDLPath for jobs saved before issue #286: when the positional
 	// input was a CRTDL, InputSource held the CRTDL path. Preserve that linkage
 	// so flattening still works on pre-existing jobs.

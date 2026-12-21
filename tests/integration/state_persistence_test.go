@@ -525,3 +525,60 @@ func createTestJob(jobID, jobsDir string) *models.PipelineJob {
 		TotalBytes: 0,
 	}
 }
+
+// TestLoadJobState_TorchJobWithoutSourceSavedAsLocalDirectory verifies that a
+// state file of an older torch job, which holds the local_directory type for its
+// empty input source, loads with the CRTDL type and passes the check of the
+// import step.
+func TestLoadJobState_TorchJobWithoutSourceSavedAsLocalDirectory(t *testing.T) {
+	tempDir := t.TempDir()
+	jobID := uuid.New().String()
+	require.NoError(t, os.MkdirAll(services.GetJobDir(tempDir, jobID), 0755))
+	now := time.Now().Format(time.RFC3339Nano)
+
+	legacy := map[string]any{
+		"job_id":       jobID,
+		"created_at":   now,
+		"updated_at":   now,
+		"input_source": "",
+		"input_type":   string(models.InputTypeLocal),
+		"crtdl_path":   filepath.Join(tempDir, "crtdl.json"),
+		"current_step": string(models.StepTorchImport),
+		"status":       string(models.JobStatusPending),
+		"steps": []map[string]any{
+			{"name": string(models.StepTorchImport), "status": string(models.StepStatusPending)},
+		},
+		"config": map[string]any{
+			"pipeline": map[string]any{"enabled_steps": []string{string(models.StepTorchImport)}},
+			"jobs_dir": tempDir,
+		},
+	}
+	data, err := json.MarshalIndent(legacy, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(services.GetStateFilePath(tempDir, jobID), data, 0644))
+
+	loaded, err := services.LoadJobState(tempDir, jobID)
+
+	require.NoError(t, err)
+	assert.Equal(t, models.InputTypeCRTDL, loaded.InputType)
+	assert.True(t, models.ImportStepAcceptsInputType(models.StepTorchImport, loaded.InputType))
+}
+
+// TestLoadJobState_LocalImportJobWithoutSourceKeepsLocalType verifies that the
+// load keeps the local_directory type of a local_import job without a source.
+func TestLoadJobState_LocalImportJobWithoutSourceKeepsLocalType(t *testing.T) {
+	tempDir := t.TempDir()
+	jobID := uuid.New().String()
+
+	job := createTestJob(jobID, tempDir)
+	job.InputType = models.InputTypeLocal
+	job.InputSource = ""
+	job.Config.Services.LocalImport.Dir = filepath.Join(tempDir, "data")
+	job.Config.Pipeline.EnabledSteps = []models.StepName{models.StepLocalImport}
+	require.NoError(t, services.SaveJobState(tempDir, job))
+
+	loaded, err := services.LoadJobState(tempDir, jobID)
+
+	require.NoError(t, err)
+	assert.Equal(t, models.InputTypeLocal, loaded.InputType)
+}

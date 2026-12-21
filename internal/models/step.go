@@ -89,13 +89,11 @@ func IsValidStepName(name StepName) bool {
 
 // AcceptedInputTypes returns the input types an import step can handle, or nil
 // when the step is not an import step. The import method is selected by step
-// name, so this expresses which sources each method understands. InputTypeLocal
-// is the CRTDL-submission default for torch, hence it is accepted by both torch
-// and local_import.
+// name, so this expresses which sources each method understands.
 func AcceptedInputTypes(step StepName) []InputType {
 	switch step {
 	case StepTorchImport:
-		return []InputType{InputTypeLocal, InputTypeCRTDL, InputTypeTORCHURL}
+		return []InputType{InputTypeCRTDL, InputTypeTORCHURL}
 	case StepLocalImport:
 		return []InputType{InputTypeLocal}
 	case StepHttpImport:
@@ -103,6 +101,17 @@ func AcceptedInputTypes(step StepName) []InputType {
 	default:
 		return nil
 	}
+}
+
+// FirstImportStep returns the first import step in steps, or "" when none is
+// an import step.
+func FirstImportStep(steps []StepName) StepName {
+	for _, step := range steps {
+		if len(AcceptedInputTypes(step)) > 0 {
+			return step
+		}
+	}
+	return ""
 }
 
 // ImportStepAcceptsInputType reports whether the import step can handle the

@@ -157,7 +157,7 @@ func TestPipeline_TORCHExtraction_EndToEnd(t *testing.T) {
 
 	// CRTDL is attached via the CRTDL-positional CLI contract, no external
 	// input source. PrepareCRTDL repoints CRTDLPath at jobs/<id>/crtdl.json.
-	assert.Equal(t, models.InputTypeLocal, job.InputType)
+	assert.Equal(t, models.InputTypeCRTDL, job.InputType)
 	assert.Empty(t, job.InputSource)
 	assert.Equal(t, filepath.Join(jobsDir, job.JobID, "crtdl.json"), job.CRTDLPath)
 	assert.NotEmpty(t, job.JobID)

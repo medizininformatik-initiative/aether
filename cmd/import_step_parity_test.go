@@ -15,12 +15,19 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/services/servicestest"
 )
 
-// TestValidateImportStepMatchesInput_TorchAcceptsLocalDefault verifies that a
-// standard torch-via-CRTDL job (InputType=Local, no external source) is accepted
+// TestValidateImportStepMatchesInput_TorchAcceptsCRTDLType verifies that a
+// standard torch-via-CRTDL job (InputType=CRTDL, no external source) is accepted
 // by `aether job run --step torch`, not rejected as a mismatch.
-func TestValidateImportStepMatchesInput_TorchAcceptsLocalDefault(t *testing.T) {
-	job := &models.PipelineJob{InputType: models.InputTypeLocal}
+func TestValidateImportStepMatchesInput_TorchAcceptsCRTDLType(t *testing.T) {
+	job := &models.PipelineJob{InputType: models.InputTypeCRTDL}
 	assert.NoError(t, validateImportStepMatchesInput(job, models.StepTorchImport))
+}
+
+// TestValidateImportStepMatchesInput_TorchRejectsLocalType verifies that the
+// torch step does not accept the local directory type.
+func TestValidateImportStepMatchesInput_TorchRejectsLocalType(t *testing.T) {
+	job := &models.PipelineJob{InputType: models.InputTypeLocal}
+	assert.Error(t, validateImportStepMatchesInput(job, models.StepTorchImport))
 }
 
 // TestValidateImportStepMatchesInput_RejectsUnacceptedType covers the manual
@@ -59,11 +66,11 @@ func TestExecuteStepManually_RejectsMismatchedImportStep(t *testing.T) {
 	assert.Contains(t, err.Error(), "does not accept input type")
 }
 
-// TestExecuteStepManually_TorchStepRunsOnLocalDefaultJob drives the manual path:
-// `aether job run --step torch` on a standard torch job (InputType=Local, CRTDL
+// TestExecuteStepManually_TorchStepRunsOnCRTDLTypeJob drives the manual path:
+// `aether job run --step torch` on a standard torch job (InputType=CRTDL, CRTDL
 // attached, no external source) clears the parity guard and runs the TORCH
 // import through to completion.
-func TestExecuteStepManually_TorchStepRunsOnLocalDefaultJob(t *testing.T) {
+func TestExecuteStepManually_TorchStepRunsOnCRTDLTypeJob(t *testing.T) {
 	jobsDir := t.TempDir()
 	jobID := "550e8400-e29b-41d4-a716-446655440000"
 	require.NoError(t, os.MkdirAll(filepath.Join(jobsDir, jobID), 0o755))
@@ -92,7 +99,7 @@ func TestExecuteStepManually_TorchStepRunsOnLocalDefaultJob(t *testing.T) {
 	job := &models.PipelineJob{
 		JobID:       jobID,
 		Status:      models.JobStatusInProgress,
-		InputType:   models.InputTypeLocal,
+		InputType:   models.InputTypeCRTDL,
 		CRTDLPath:   crtdlPath,
 		CurrentStep: string(models.StepTorchImport),
 		Steps:       models.InitializeSteps(steps),

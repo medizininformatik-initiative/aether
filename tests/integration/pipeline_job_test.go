@@ -502,7 +502,7 @@ func TestCreateJob_TorchCRTDLOnly(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotNil(t, job)
-	assert.Equal(t, models.InputTypeLocal, job.InputType, "no external input source → default InputTypeLocal")
+	assert.Equal(t, models.InputTypeCRTDL, job.InputType, "a torch job without an input source has the CRTDL input type")
 	assert.Empty(t, job.InputSource)
 	assert.Equal(t, filepath.Join(jobsDir, job.JobID, "crtdl.json"), job.CRTDLPath,
 		"CRTDLPath must point at the prepared CRTDL inside jobDir")

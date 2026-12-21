@@ -216,7 +216,7 @@ func TestExecuteImportStep_TorchImportTORCHURLValidationFailure(t *testing.T) {
 }
 
 // TestExecuteImportStep_TorchImportEmptyCRTDL covers the inner CRTDL validation
-// branch: torch accepts InputType=Local (its CRTDL-submission default), so the
+// branch: torch accepts InputType=CRTDL (its CRTDL-submission type), so the
 // step clears the parity guard and then rejects the empty CRTDL path.
 func TestExecuteImportStep_TorchImportEmptyCRTDL(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -235,7 +235,7 @@ func TestExecuteImportStep_TorchImportEmptyCRTDL(t *testing.T) {
 	job := &models.PipelineJob{
 		JobID:       "test-job-123",
 		InputSource: "",
-		InputType:   models.InputTypeLocal,
+		InputType:   models.InputTypeCRTDL,
 		CRTDLPath:   "",
 		CurrentStep: string(models.StepTorchImport),
 		Status:      models.JobStatusPending,

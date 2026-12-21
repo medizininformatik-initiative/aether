@@ -186,6 +186,19 @@ func (c *TORCHConfig) EffectiveRequestTimeout() time.Duration {
 	return c.RequestTimeout
 }
 
+// defaultDownloadStallTimeout bounds the inactivity of a download when
+// TORCHConfig.DownloadStallTimeout is unset.
+const defaultDownloadStallTimeout = 60 * time.Second
+
+// EffectiveDownloadStallTimeout returns the inactivity window of a download.
+// Zero resolves to the default, so a download is never unbounded.
+func (c *TORCHConfig) EffectiveDownloadStallTimeout() time.Duration {
+	if c.DownloadStallTimeout <= 0 {
+		return defaultDownloadStallTimeout
+	}
+	return c.DownloadStallTimeout
+}
+
 // EffectiveAuth returns the authentication settings for the TORCH server. It
 // maps the deprecated flat fields to the auth block, so that configuration
 // files of both shapes work. Validate refuses a file that uses both shapes.
@@ -532,10 +545,14 @@ func (c *SendConfig) IsConfigured() bool {
 	return c.URL != "" || c.S3.Bucket != ""
 }
 
-// GetBatchSize returns the batch size for direct_resource_load mode, with a default of 100
+// defaultSendBatchSize is the send batch size when SendConfig.BatchSize is unset.
+const defaultSendBatchSize = 100
+
+// GetBatchSize returns the batch size for direct_resource_load mode. Zero
+// resolves to the default.
 func (c *SendConfig) GetBatchSize() int {
 	if c.BatchSize <= 0 {
-		return 100 // default
+		return defaultSendBatchSize
 	}
 	return c.BatchSize
 }
@@ -575,7 +592,7 @@ func DefaultConfig() ProjectConfig {
 				MaxPollingInterval:   30 * time.Second,
 				FileReadyRetries:     10,
 				FileReadyInterval:    10 * time.Second,
-				DownloadStallTimeout: 60 * time.Second,
+				DownloadStallTimeout: defaultDownloadStallTimeout,
 			},
 			Flattening:         DefaultFlatteningConfig(),
 			CRTDLPreprocessing: DefaultCRTDLPreprocessingConfig(),
@@ -586,15 +603,12 @@ func DefaultConfig() ProjectConfig {
 				Timeout:               defaultValidationTimeout,
 			},
 			Send: SendConfig{
-				BatchSize:          100,
+				BatchSize:          defaultSendBatchSize,
 				DumpFailedRequests: false,
 				S3: S3Config{
 					Timeout: 30 * time.Minute,
 				},
 			},
-		},
-		Pipeline: PipelineConfig{
-			EnabledSteps: []StepName{StepLocalImport, StepHttpImport},
 		},
 		Retry: RetryConfig{
 			MaxAttempts:      5,
@@ -673,8 +687,7 @@ func (c *TORCHConfig) validateTimings() error {
 		return fmt.Errorf("file_ready_interval must be >= 0, got %s", c.FileReadyInterval)
 	}
 
-	// A negative window is nonsensical; zero means "use the built-in default"
-	// (applied when the TORCH client is constructed), mirroring file_ready_interval.
+	// Zero resolves to the default in EffectiveDownloadStallTimeout.
 	if c.DownloadStallTimeout < 0 {
 		return fmt.Errorf("download_stall_timeout must be >= 0, got %s", c.DownloadStallTimeout)
 	}

@@ -32,14 +32,17 @@ func DefaultFlatteningConfig() FlatteningConfig {
 		LookupPath:  "",
 		Formats:     []string{"csv"},
 		Timeout:     30 * time.Minute,
-		BatchSizeMB: 500,
+		BatchSizeMB: defaultFlatteningBatchSizeMB,
 	}
 }
 
-// GetBatchSizeBytes returns the batch limit in bytes, defaulting to 500MB if not set
+// defaultFlatteningBatchSizeMB is the batch limit when FlatteningConfig.BatchSizeMB is unset.
+const defaultFlatteningBatchSizeMB = 500
+
+// GetBatchSizeBytes returns the batch limit in bytes. Zero resolves to the default.
 func (c *FlatteningConfig) GetBatchSizeBytes() int {
 	if c.BatchSizeMB <= 0 {
-		return 500 * 1024 * 1024
+		return defaultFlatteningBatchSizeMB * 1024 * 1024
 	}
 	return c.BatchSizeMB * 1024 * 1024
 }
@@ -70,6 +73,10 @@ func (c *FlatteningConfig) Validate() error {
 
 	if c.Timeout <= 0 {
 		return fmt.Errorf("flattening timeout must be > 0, got %s", c.Timeout)
+	}
+
+	if c.BatchSizeMB < 0 {
+		return fmt.Errorf("flattening batch_size_mb must be >= 0, got %d", c.BatchSizeMB)
 	}
 
 	if c.MaxAttempts < 0 || c.MaxAttempts > 10 {

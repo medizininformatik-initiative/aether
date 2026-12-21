@@ -113,6 +113,14 @@ jobs_dir: string                         # default: ./jobs
 
 ## Services
 
+### Zero value
+
+Some options resolve a value of `0` to the default of the option. This holds for
+`services.torch.request_timeout`, `services.torch.download_stall_timeout`,
+`services.dimp.timeout`, `services.validation.timeout`,
+`services.flattening.batch_size_mb` and `services.send.batch_size`. A negative
+value is an error. A key that is not in the file has the default of the option.
+
 ### TORCH
 
 TORCH server for FHIR data extraction.
@@ -177,7 +185,7 @@ services:
 |--------|------|---------|-------------|
 | `url` | string | - | DIMP server root URL (required if dimp step enabled). Do not include `/fhir` — the client appends it. |
 | `bundle_split_threshold_mb` | int | 10 | Split Bundles larger than this (1-100 MB) |
-| `timeout` | duration | PT30S | Timeout of one pseudonymization request. Increase it for large bundles. |
+| `timeout` | duration | PT30S | Timeout of one pseudonymization request. Increase it for large bundles. `0` uses the default. |
 | `auth.username` | string | - | Basic Auth username |
 | `auth.password` | string | - | Basic Auth password |
 | `auth.oauth_issuer_uri` | string | - | OAuth 2.0 issuer URI. When set, Aether fetches client-credentials bearer tokens. |
@@ -329,7 +337,7 @@ services:
 | `url` | string | - | Validation service URL (required if validation step enabled) |
 | `max_concurrent_requests` | int | 4 | Concurrent validation requests |
 | `bundle_chunk_size_mb` | int | 10 | Bundle chunk size for batching resources (MB) |
-| `timeout` | duration | 5m | Time limit for one validation request |
+| `timeout` | duration | 5m | Time limit for one validation request. `0` uses the default. |
 | `fail_on_error` | bool | true | Stop pipeline when validation finds data quality errors |
 
 When `fail_on_error` is `true` (default), the pipeline stops after the validation step completes with errors. When `false`, validation reports are written but the pipeline continues.

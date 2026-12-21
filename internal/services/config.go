@@ -195,10 +195,6 @@ func readConfigFile(configFile string) (*models.ProjectConfig, error) {
 	// the source untouched, so an omitted field keeps its DefaultConfig value.
 	config := models.DefaultConfig()
 
-	// Pipeline steps must be declared explicitly; the default placeholder steps
-	// only apply to programmatic DefaultConfig() callers, not to loaded files.
-	config.Pipeline.EnabledSteps = nil
-
 	decodeHook := mapstructure.ComposeDecodeHookFunc(
 		expandEnvVarsHookFunc(),
 		stringToDurationHookFunc(),

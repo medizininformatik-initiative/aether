@@ -28,17 +28,16 @@ const (
 )
 
 // AcquireJobLock attempts to acquire an exclusive lock for a job (Windows implementation)
-// Returns a JobLock if successful, error if lock is already held by another process
+// Returns a JobLock if successful. The job directory must exist: the lock does not create it.
+// If another process holds the lock, the error wraps ErrJobLocked.
 func AcquireJobLock(jobsDir string, jobID string, logger *lib.Logger) (*JobLock, error) {
 	jobDir := GetJobDir(jobsDir, jobID)
 	lockPath := filepath.Join(jobDir, ".lock")
 
-	// Ensure job directory exists
-	if err := os.MkdirAll(jobDir, 0755); err != nil {
-		return nil, fmt.Errorf("failed to create job directory: %w", err)
+	if _, err := os.Stat(jobDir); err != nil {
+		return nil, fmt.Errorf("job %s does not exist: %w", jobID, err)
 	}
 
-	// Open/create lock file
 	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0644)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open lock file: %w", err)
@@ -72,7 +71,7 @@ func AcquireJobLock(jobsDir string, jobID string, logger *lib.Logger) (*JobLock,
 		_ = lockFile.Close()
 		// On Windows, if the lock fails due to the file already being locked, err will be ERROR_LOCK_VIOLATION
 		if err == ERROR_LOCK_VIOLATION {
-			return nil, fmt.Errorf("job %s is locked by another process", jobID)
+			return nil, fmt.Errorf("job %s is locked by another process: %w", jobID, ErrJobLocked)
 		}
 		return nil, fmt.Errorf("failed to acquire lock: %w", err)
 	}

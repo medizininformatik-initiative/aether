@@ -73,7 +73,7 @@ func TestExecuteStepManually_TorchStepRunsOnLocalDefaultJob(t *testing.T) {
 
 	fake := &servicestest.MockExtractor{
 		SubmitFunc: func(string, []string) (string, error) { return "http://torch/fhir/__status/job-1", nil },
-		PollFunc:   func(string, bool) ([]string, error) { return []string{"http://torch/out-1.ndjson"}, nil },
+		PollResult: services.PollResult{FileURLs: []string{"http://torch/out-1.ndjson"}},
 		DownloadFunc: func([]string, string, bool, bool, string) ([]models.FHIRDataFile, error) {
 			return []models.FHIRDataFile{{FileName: "out-1.ndjson", FileSize: 42}}, nil
 		},

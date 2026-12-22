@@ -12,17 +12,7 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
 	"github.com/medizininformatik-initiative/aether/internal/services"
-	"github.com/medizininformatik-initiative/aether/internal/services/servicestest"
 )
-
-// progressReporter is an Extractor that only records the progress handler the
-// import step registers, so the handler can be driven directly.
-type progressReporter struct {
-	servicestest.MockExtractor
-	handler func(services.TORCHProgress)
-}
-
-func (p *progressReporter) SetProgressHandler(fn func(services.TORCHProgress)) { p.handler = fn }
 
 func progressJob(jobsDir string, steps ...models.StepName) *models.PipelineJob {
 	cfg := models.DefaultConfig()
@@ -44,16 +34,15 @@ var sampleProgress = services.TORCHProgress{CohortSize: 100, BatchSize: 50, Batc
 
 // Progress belongs to the torch step only: steps in front of it in the job must
 // keep their nil progress.
-func TestAttachTORCHProgressPersistence_OnlyUpdatesTORCHStep(t *testing.T) {
+func TestTORCHProgressPersister_OnlyUpdatesTORCHStep(t *testing.T) {
 	jobsDir := t.TempDir()
 	job := progressJob(jobsDir, models.StepValidation, models.StepTorchImport)
 	require.NoError(t, UpdateJob(jobsDir, job))
 
-	reporter := &progressReporter{}
-	attachTORCHProgressPersistence(job, reporter, lib.NewLogger(lib.LogLevelError))
-	require.NotNil(t, reporter.handler)
+	handler := torchProgressPersister(job, lib.NewLogger(lib.LogLevelError))
+	require.NotNil(t, handler)
 
-	reporter.handler(sampleProgress)
+	handler(sampleProgress)
 
 	assert.Nil(t, job.Steps[0].Progress, "a non-torch step must not receive TORCH progress")
 	require.NotNil(t, job.Steps[1].Progress)
@@ -71,19 +60,18 @@ func TestAttachTORCHProgressPersistence_OnlyUpdatesTORCHStep(t *testing.T) {
 
 // A new batch total is a change of the batch counts, also when the number of
 // completed batches stays the same.
-func TestAttachTORCHProgressPersistence_PersistsChangedTotal(t *testing.T) {
+func TestTORCHProgressPersister_PersistsChangedTotal(t *testing.T) {
 	jobsDir := t.TempDir()
 	job := progressJob(jobsDir, models.StepTorchImport)
 	require.NoError(t, UpdateJob(jobsDir, job))
 
-	reporter := &progressReporter{}
-	attachTORCHProgressPersistence(job, reporter, lib.NewLogger(lib.LogLevelError))
-	require.NotNil(t, reporter.handler)
+	handler := torchProgressPersister(job, lib.NewLogger(lib.LogLevelError))
+	require.NotNil(t, handler)
 
-	reporter.handler(sampleProgress)
+	handler(sampleProgress)
 	grown := sampleProgress
 	grown.BatchesTotal = 3
-	reporter.handler(grown)
+	handler(grown)
 
 	reloaded, err := LoadJob(jobsDir, job.JobID)
 	require.NoError(t, err)
@@ -96,17 +84,16 @@ func TestAttachTORCHProgressPersistence_PersistsChangedTotal(t *testing.T) {
 
 // Persistence is best effort: an unwritable jobs directory must not stop the
 // in-memory progress update, which is what the running step reports.
-func TestAttachTORCHProgressPersistence_SurvivesWriteFailure(t *testing.T) {
+func TestTORCHProgressPersister_SurvivesWriteFailure(t *testing.T) {
 	blocked := filepath.Join(t.TempDir(), "jobs")
 	require.NoError(t, os.WriteFile(blocked, []byte("not a directory"), 0600))
 
 	job := progressJob(blocked, models.StepTorchImport)
-	reporter := &progressReporter{}
 	var logs bytes.Buffer
-	attachTORCHProgressPersistence(job, reporter, lib.NewLoggerWithWriter(lib.LogLevelDebug, &logs))
-	require.NotNil(t, reporter.handler)
+	handler := torchProgressPersister(job, lib.NewLoggerWithWriter(lib.LogLevelDebug, &logs))
+	require.NotNil(t, handler)
 
-	assert.NotPanics(t, func() { reporter.handler(sampleProgress) })
+	assert.NotPanics(t, func() { handler(sampleProgress) })
 
 	require.NotNil(t, job.Steps[0].Progress)
 	assert.Equal(t, 1, job.Steps[0].Progress.Completed)
@@ -116,12 +103,9 @@ func TestAttachTORCHProgressPersistence_SurvivesWriteFailure(t *testing.T) {
 	assert.Error(t, err, "nothing can be persisted to an unwritable jobs directory")
 }
 
-// A client without a progress handler seam is accepted unchanged.
-func TestAttachTORCHProgressPersistence_IgnoresClientWithoutSeam(t *testing.T) {
-	job := progressJob(t.TempDir(), models.StepTorchImport)
+// A job without a torch step has no progress to store.
+func TestTORCHProgressPersister_NilWithoutTORCHStep(t *testing.T) {
+	job := progressJob(t.TempDir(), models.StepValidation)
 
-	assert.NotPanics(t, func() {
-		attachTORCHProgressPersistence(job, &servicestest.MockExtractor{}, lib.NewLogger(lib.LogLevelError))
-	})
-	assert.Nil(t, job.Steps[0].Progress)
+	assert.Nil(t, torchProgressPersister(job, lib.NewLogger(lib.LogLevelError)))
 }

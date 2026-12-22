@@ -179,9 +179,9 @@ func TestImportStep_TorchExtraction_UsesFakeExtractor(t *testing.T) {
 			submittedCRTDL = path
 			return "http://torch/fhir/__status/job-777", nil
 		},
-		PollFunc: func(url string, _ bool) ([]string, error) {
+		PollFunc: func(url string, _ bool, _ func(services.TORCHProgress)) (services.PollResult, error) {
 			polledURL = url
-			return []string{"http://torch/out-1.ndjson"}, nil
+			return services.PollResult{FileURLs: []string{"http://torch/out-1.ndjson"}}, nil
 		},
 		DownloadFunc: func(urls []string, destDir string, _, _ bool, _ string) ([]models.FHIRDataFile, error) {
 			downloadedURLs = urls

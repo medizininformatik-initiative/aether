@@ -48,7 +48,7 @@ func TestPollExtractionStatus_500FailsTerminally(t *testing.T) {
 	defer server.Close()
 
 	client := newPollTestClient(t, fastPollConfig(server.URL))
-	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/job-x", false)
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/job-x", false, nil)
 
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, services.ErrExtractionTimeout), "must fail terminally, not by timeout")
@@ -74,7 +74,8 @@ func TestPollExtractionStatus_503RetriesThenSucceeds(t *testing.T) {
 	defer server.Close()
 
 	client := newPollTestClient(t, fastPollConfig(server.URL))
-	fileURLs, err := client.PollExtractionStatus(server.URL+"/fhir/__status/job-x", false)
+	fileURLsResult, err := client.PollExtractionStatus(server.URL+"/fhir/__status/job-x", false, nil)
+	fileURLs := fileURLsResult.FileURLs
 
 	require.NoError(t, err)
 	assert.Len(t, fileURLs, 1)
@@ -106,7 +107,8 @@ func TestPollExtractionStatus_LivenessResetsOn202(t *testing.T) {
 	}
 	client := newPollTestClient(t, cfg)
 
-	fileURLs, err := client.PollExtractionStatus(server.URL+"/fhir/__status/job-x", false)
+	fileURLsResult, err := client.PollExtractionStatus(server.URL+"/fhir/__status/job-x", false, nil)
+	fileURLs := fileURLsResult.FileURLs
 
 	require.NoError(t, err, "periodic 202 must reset the liveness window")
 	assert.Len(t, fileURLs, 1)
@@ -128,7 +130,7 @@ func TestPollExtractionStatus_SilencePastWindowTimesOut(t *testing.T) {
 	}
 	client := newPollTestClient(t, cfg)
 
-	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/job-x", false)
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/job-x", false, nil)
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, services.ErrExtractionTimeout, "silence past the window must time out")
@@ -165,7 +167,7 @@ func TestPollExtractionStatus_500KeepsPatientIDsOutOfTheError(t *testing.T) {
 	defer server.Close()
 
 	client := newPollTestClient(t, fastPollConfig(server.URL))
-	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/job-x", false)
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/job-x", false, nil)
 
 	var torchErr *services.TORCHError
 	require.ErrorAs(t, err, &torchErr)

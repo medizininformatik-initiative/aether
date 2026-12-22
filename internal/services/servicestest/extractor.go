@@ -12,30 +12,23 @@ import (
 
 // MockExtractor is a test double for services.Extractor. Unset funcs return zero values.
 type MockExtractor struct {
-	SubmitFunc   func(crtdlPath string, patientIDs []string) (string, error)
-	PollFunc     func(extractionURL string, showProgress bool) ([]string, error)
+	SubmitFunc func(crtdlPath string, patientIDs []string) (string, error)
+	// PollFunc takes precedence over PollResult.
+	PollFunc     func(extractionURL string, showProgress bool, onProgress func(services.TORCHProgress)) (services.PollResult, error)
 	DownloadFunc func(fileURLs []string, destinationDir string, showProgress, compress bool, compressionLevel string) ([]models.FHIRDataFile, error)
-	// SummaryFunc backs JobSummary; nil reports no summary.
-	SummaryFunc func() *services.TORCHJobSummary
+	// PollResult is the result of PollExtractionStatus when PollFunc is nil.
+	PollResult services.PollResult
 	// MarkCohortJobCalls counts the calls of MarkCohortJob.
 	MarkCohortJobCalls int
 }
 
 var (
 	_ services.Extractor       = (*MockExtractor)(nil)
-	_ services.SummaryReporter = (*MockExtractor)(nil)
 	_ services.CohortJobMarker = (*MockExtractor)(nil)
 )
 
 func (m *MockExtractor) MarkCohortJob() {
 	m.MarkCohortJobCalls++
-}
-
-func (m *MockExtractor) JobSummary() *services.TORCHJobSummary {
-	if m.SummaryFunc != nil {
-		return m.SummaryFunc()
-	}
-	return nil
 }
 
 func (m *MockExtractor) SubmitExtraction(crtdlPath string, patientIDs []string) (string, error) {
@@ -45,11 +38,11 @@ func (m *MockExtractor) SubmitExtraction(crtdlPath string, patientIDs []string) 
 	return "", nil
 }
 
-func (m *MockExtractor) PollExtractionStatus(extractionURL string, showProgress bool) ([]string, error) {
+func (m *MockExtractor) PollExtractionStatus(extractionURL string, showProgress bool, onProgress func(services.TORCHProgress)) (services.PollResult, error) {
 	if m.PollFunc != nil {
-		return m.PollFunc(extractionURL, showProgress)
+		return m.PollFunc(extractionURL, showProgress, onProgress)
 	}
-	return nil, nil
+	return m.PollResult, nil
 }
 
 func (m *MockExtractor) DownloadExtractionFiles(fileURLs []string, destinationDir string, showProgress, compress bool, compressionLevel string) ([]models.FHIRDataFile, error) {

@@ -174,7 +174,7 @@ func executeTORCHExtraction(job *models.PipelineJob, importDir string, httpClien
 	if err := markCohortJob(job, torchClient); err != nil {
 		return nil, err
 	}
-	attachTORCHProgressPersistence(job, torchClient, logger)
+	onProgress := torchProgressPersister(job, logger)
 
 	if job.TORCHJobID != "" {
 		logger.Info("Re-attaching to in-flight TORCH extraction", "job_id", job.TORCHJobID, "url", job.TORCHExtractionURL)
@@ -182,7 +182,7 @@ func executeTORCHExtraction(job *models.PipelineJob, importDir string, httpClien
 		return nil, err
 	}
 
-	fileURLs, err := torchClient.PollExtractionStatus(job.TORCHExtractionURL, showProgress)
+	result, err := torchClient.PollExtractionStatus(job.TORCHExtractionURL, showProgress, onProgress)
 	if errors.Is(err, services.ErrHandleDead) {
 		logger.Warn("TORCH job handle is gone; clearing handle and re-submitting a fresh extraction", "stale_job_id", job.TORCHJobID)
 		job.TORCHJobID = ""
@@ -190,28 +190,28 @@ func executeTORCHExtraction(job *models.PipelineJob, importDir string, httpClien
 		if err := submitAndPersistTORCHHandle(job, torchClient, logger); err != nil {
 			return nil, err
 		}
-		fileURLs, err = torchClient.PollExtractionStatus(job.TORCHExtractionURL, showProgress)
+		result, err = torchClient.PollExtractionStatus(job.TORCHExtractionURL, showProgress, onProgress)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("TORCH extraction failed: %w", err)
 	}
 
-	return finishTORCHImport(job, torchClient, fileURLs, "TORCH extraction returned no files (empty cohort)", importDir, logger, showProgress, compress, compressionLevel)
+	return finishTORCHImport(job, torchClient, result, "TORCH extraction returned no files (empty cohort)", importDir, logger, showProgress, compress, compressionLevel)
 }
 
 // finishTORCHImport reports the TORCH job summary of a completed extraction,
 // downloads its files, and cross-checks the patient count. emptyMsg is the
 // warning for a result without files.
-func finishTORCHImport(job *models.PipelineJob, torchClient services.Extractor, fileURLs []string, emptyMsg, importDir string, logger *lib.Logger, showProgress, compress bool, compressionLevel string) ([]models.FHIRDataFile, error) {
-	summary := reportTORCHSummary(job, torchClient, logger)
+func finishTORCHImport(job *models.PipelineJob, torchClient services.Extractor, result services.PollResult, emptyMsg, importDir string, logger *lib.Logger, showProgress, compress bool, compressionLevel string) ([]models.FHIRDataFile, error) {
+	summary := reportTORCHSummary(job, result.Summary, logger)
 
-	if len(fileURLs) == 0 {
+	if len(result.FileURLs) == 0 {
 		logger.Warn(emptyMsg)
 		warnOnPatientCountMismatch(summary, nil, logger)
 		return []models.FHIRDataFile{}, nil
 	}
 
-	files, err := torchClient.DownloadExtractionFiles(fileURLs, importDir, showProgress, compress, compressionLevel)
+	files, err := torchClient.DownloadExtractionFiles(result.FileURLs, importDir, showProgress, compress, compressionLevel)
 	if err != nil {
 		return nil, fmt.Errorf("failed to download TORCH files: %w", err)
 	}
@@ -231,13 +231,8 @@ func warnOnPatientCountMismatch(summary *services.TORCHJobSummary, files []model
 }
 
 // reportTORCHSummary logs the job summary of the completed extraction and
-// saves it to the job directory. It returns nil when the extractor has no
-// summary. Saving is best effort; a failed write never fails the step.
-func reportTORCHSummary(job *models.PipelineJob, torchClient services.Extractor, logger *lib.Logger) *services.TORCHJobSummary {
-	var summary *services.TORCHJobSummary
-	if reporter, ok := torchClient.(services.SummaryReporter); ok {
-		summary = reporter.JobSummary()
-	}
+// saves it to the job directory. It returns nil when there is no summary. Saving is best effort; a failed write never fails the step.
+func reportTORCHSummary(job *models.PipelineJob, summary *services.TORCHJobSummary, logger *lib.Logger) *services.TORCHJobSummary {
 	if summary == nil {
 		logger.Info("TORCH summary not available")
 		return nil
@@ -267,22 +262,17 @@ func countText(count *int) string {
 	return strconv.Itoa(*count)
 }
 
-// attachTORCHProgressPersistence registers a progress handler on the TORCH
-// client (when it supports one) that writes batch progress to the torch step in
-// the job file, so `pipeline status` shows it from another process.
-// Persistence is best effort; a failed write never interrupts the extraction.
-func attachTORCHProgressPersistence(job *models.PipelineJob, torchClient services.Extractor, logger *lib.Logger) {
-	reporter, ok := torchClient.(services.ProgressReporter)
-	if !ok {
-		return
-	}
+// torchProgressPersister returns a progress handler that writes batch progress to the
+// torch step in the job file, so `pipeline status` shows it from another
+// process. It returns nil when the job has no torch step. Persistence is best effort; a failed write never interrupts the extraction.
+func torchProgressPersister(job *models.PipelineJob, logger *lib.Logger) func(services.TORCHProgress) {
 	// Mutate the step in place: runStep holds a pointer into job.Steps, so the
 	// slice must not be replaced while the step runs.
 	step := findStep(job, models.StepTorchImport)
 	if step == nil {
-		return
+		return nil
 	}
-	reporter.SetProgressHandler(func(progress services.TORCHProgress) {
+	return func(progress services.TORCHProgress) {
 		// The batch stage changes on almost every poll, but a job-file write
 		// costs a full marshal of the job. Write only when the batch counts
 		// change; the in-memory value stays current for this process.
@@ -302,7 +292,7 @@ func attachTORCHProgressPersistence(job *models.PipelineJob, torchClient service
 		if err := UpdateJob(job.Config.JobsDir, job); err != nil {
 			logger.Debug("failed to persist TORCH progress", "error", err)
 		}
-	})
+	}
 }
 
 // submitAndPersistTORCHHandle submits the CRTDL for extraction, then persists
@@ -381,12 +371,12 @@ func loadJobCohort(job *models.PipelineJob) ([]string, error) {
 func executeTORCHDownload(job *models.PipelineJob, importDir string, httpClient *services.HTTPClient, logger *lib.Logger, showProgress bool, compress bool, compressionLevel string) ([]models.FHIRDataFile, error) {
 	// Create TORCH client
 	torchClient := extractorFactory(job.Config.Services.TORCH, httpClient, logger)
-	attachTORCHProgressPersistence(job, torchClient, logger)
+	onProgress := torchProgressPersister(job, logger)
 
 	// Poll the URL directly (it should return 200 immediately if extraction is complete)
-	fileURLs, err := torchClient.PollExtractionStatus(job.InputSource, showProgress)
+	result, err := torchClient.PollExtractionStatus(job.InputSource, showProgress, onProgress)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get TORCH result: %w", err)
 	}
-	return finishTORCHImport(job, torchClient, fileURLs, "TORCH result URL returned no files", importDir, logger, showProgress, compress, compressionLevel)
+	return finishTORCHImport(job, torchClient, result, "TORCH result URL returned no files", importDir, logger, showProgress, compress, compressionLevel)
 }

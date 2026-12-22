@@ -158,11 +158,12 @@ func TestTORCHClient_PollExtractionStatus_ReportsProgress(t *testing.T) {
 	client := newProgressTestClient(t, server.URL)
 
 	var reported []services.TORCHProgress
-	client.SetProgressHandler(func(p services.TORCHProgress) {
+	onProgress := func(p services.TORCHProgress) {
 		reported = append(reported, p)
-	})
+	}
 
-	fileURLs, err := client.PollExtractionStatus(server.URL+"/fhir/__status/"+jobID, false)
+	fileURLsResult, err := client.PollExtractionStatus(server.URL+"/fhir/__status/"+jobID, false, onProgress)
+	fileURLs := fileURLsResult.FileURLs
 
 	require.NoError(t, err)
 	assert.Len(t, fileURLs, 1)
@@ -194,9 +195,9 @@ func TestTORCHClient_PollExtractionStatus_NoTaskRoute_NoProgress(t *testing.T) {
 	client := newProgressTestClient(t, server.URL)
 
 	handlerCalls := 0
-	client.SetProgressHandler(func(services.TORCHProgress) { handlerCalls++ })
+	onProgress := func(services.TORCHProgress) { handlerCalls++ }
 
-	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/"+jobID, false)
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/"+jobID, false, onProgress)
 
 	require.NoError(t, err)
 	assert.Equal(t, 0, handlerCalls)
@@ -228,7 +229,7 @@ func TestTORCHClient_PollExtractionStatus_UnsupportedTaskAPI_ProbedOnce(t *testi
 
 	client := newProgressTestClient(t, server.URL)
 
-	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/"+jobID, false)
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/"+jobID, false, nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, taskRequests, "an unsupported Task API gets probed once, then skipped")
@@ -266,9 +267,9 @@ func TestTORCHClient_PollExtractionStatus_ExtensionAppearsLater(t *testing.T) {
 	defer server.Close()
 
 	client := newProgressTestClient(t, server.URL)
-	client.SetProgressHandler(func(p services.TORCHProgress) { reported = append(reported, p) })
+	onProgress := func(p services.TORCHProgress) { reported = append(reported, p) }
 
-	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/"+jobID, false)
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/"+jobID, false, onProgress)
 
 	require.NoError(t, err)
 	require.NotEmpty(t, reported, "progress must arrive once the extension appears")
@@ -482,9 +483,10 @@ func TestTORCHClient_PollExtractionStatus_WithTerminalProgress(t *testing.T) {
 	client := newProgressTestClient(t, server.URL)
 
 	var reported []services.TORCHProgress
-	client.SetProgressHandler(func(p services.TORCHProgress) { reported = append(reported, p) })
+	onProgress := func(p services.TORCHProgress) { reported = append(reported, p) }
 
-	fileURLs, err := client.PollExtractionStatus(server.URL+"/fhir/__status/"+jobID, true)
+	fileURLsResult, err := client.PollExtractionStatus(server.URL+"/fhir/__status/"+jobID, true, onProgress)
+	fileURLs := fileURLsResult.FileURLs
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{server.URL + "/output/f1.ndjson"}, fileURLs)
@@ -522,9 +524,9 @@ func TestTORCHClient_PollExtractionStatus_ProgressSurvivesOneFailedRequest(t *te
 	defer server.Close()
 
 	client := newProgressTestClient(t, server.URL)
-	client.SetProgressHandler(func(p services.TORCHProgress) { reported = append(reported, p) })
+	onProgress := func(p services.TORCHProgress) { reported = append(reported, p) }
 
-	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/"+jobID, false)
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/__status/"+jobID, false, onProgress)
 
 	require.NoError(t, err)
 	assert.Equal(t, 3, taskRequests, "a 503 must not stop the Task requests")

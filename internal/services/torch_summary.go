@@ -23,11 +23,8 @@ type TORCHJobSummary struct {
 	Raw               json.RawMessage `json:"-"`
 }
 
-// knownExclusionStages lists the patient exclusion stages in pipeline order.
-var knownExclusionStages = []string{"CONSENT_FETCH", "DIRECT_LOAD", "CASCADING_DELETE"}
-
 // ExcludedText renders the patient exclusions as "STAGE count" pairs. Known
-// stages come first in pipeline order, other stages follow alphabetically.
+// stages come first in TORCH pipeline order, other stages follow alphabetically.
 // TORCH reports every stage, also with a count of 0. A stage with a count of 0
 // does not show.
 func (s TORCHJobSummary) ExcludedText() string {
@@ -41,10 +38,10 @@ func (s TORCHJobSummary) ExcludedText() string {
 		return "none"
 	}
 	rank := func(stage string) int {
-		if i := slices.Index(knownExclusionStages, stage); i >= 0 {
+		if i := slices.Index(TORCHBatchStages, BatchStage(stage)); i >= 0 {
 			return i
 		}
-		return len(knownExclusionStages)
+		return len(TORCHBatchStages)
 	}
 	slices.SortFunc(stages, func(a, b string) int {
 		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(a, b))
@@ -66,20 +63,6 @@ func CountPatientBundles(files []models.FHIRDataFile) int {
 		}
 	}
 	return total
-}
-
-// SummaryReporter is the seam an Extractor implements when it keeps the job
-// summary of the last completed poll.
-type SummaryReporter interface {
-	JobSummary() *TORCHJobSummary
-}
-
-var _ SummaryReporter = (*TORCHClient)(nil)
-
-// JobSummary returns the summary of the last completed poll. It returns nil
-// when the last poll failed or its response carried no usable summary.
-func (c *TORCHClient) JobSummary() *TORCHJobSummary {
-	return c.jobSummary
 }
 
 // parseJobSummary reads the summary extension from a status response body. It

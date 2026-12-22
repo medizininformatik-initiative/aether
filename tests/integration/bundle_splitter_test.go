@@ -277,7 +277,8 @@ func TestMaxChunkWrapperSize(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			wrapperSize := models.MaxChunkWrapperSize(tc.metadata, len(entries))
+			wrapperSize, err := models.MaxChunkWrapperSize(tc.metadata, len(entries))
+			require.NoError(t, err)
 
 			entryBytes := 0
 			for _, entry := range entries {
@@ -305,7 +306,8 @@ func TestMaxChunkWrapperSize_SizesIDWithLastChunkIndex(t *testing.T) {
 	entry := map[string]any{"resource": map[string]any{"resourceType": "Patient", "id": "patient-1"}}
 	entryCount := 10
 
-	wrapperSize := models.MaxChunkWrapperSize(metadata, entryCount)
+	wrapperSize, err := models.MaxChunkWrapperSize(metadata, entryCount)
+	require.NoError(t, err)
 
 	entryBytes, err := models.CalculateJSONSize(entry)
 	require.NoError(t, err)

@@ -27,6 +27,15 @@ func TestPipelineJob_Validate_Rules(t *testing.T) {
 		errMsg string
 	}{
 		{"valid job", func(j *models.PipelineJob) {}, ""},
+		{"step with a known name and status", func(j *models.PipelineJob) {
+			j.Steps = []models.PipelineStep{{Name: models.StepLocalImport, Status: models.StepStatusPending}}
+		}, ""},
+		{"step with an unknown status", func(j *models.PipelineJob) {
+			j.Steps = []models.PipelineStep{{Name: models.StepLocalImport, Status: "done"}}
+		}, "invalid step status: done"},
+		{"step with an unknown name", func(j *models.PipelineJob) {
+			j.Steps = []models.PipelineStep{{Name: "export", Status: models.StepStatusPending}}
+		}, "invalid step name: export"},
 		{"invalid job id", func(j *models.PipelineJob) { j.JobID = "" }, "job_id is required"},
 		{"empty source", func(j *models.PipelineJob) { j.InputSource = "" }, "input_source is required"},
 		{"empty source with CRTDL path", func(j *models.PipelineJob) {
@@ -62,7 +71,7 @@ func TestPipelineJob_Validate_Rules(t *testing.T) {
 		{"invalid status", func(j *models.PipelineJob) { j.Status = "bogus" }, "invalid status: bogus"},
 		{"current step found", func(j *models.PipelineJob) {
 			j.CurrentStep = "dimp"
-			j.Steps = []models.PipelineStep{{Name: models.StepLocalImport}, {Name: models.StepDIMP}}
+			j.Steps = []models.PipelineStep{{Name: models.StepLocalImport, Status: models.StepStatusPending}, {Name: models.StepDIMP, Status: models.StepStatusPending}}
 		}, ""},
 		{"current step missing", func(j *models.PipelineJob) {
 			j.CurrentStep = "send"

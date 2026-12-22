@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-viper/mapstructure/v2"
+	"github.com/google/uuid"
 	"github.com/spf13/viper"
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
@@ -123,7 +124,7 @@ func LoadConfig(configFile string) (*models.ProjectConfig, error) {
 			return nil, fmt.Errorf("invalid configuration: %w", err)
 		}
 	}
-	if err := models.ValidateJobsDir(config.JobsDir); err != nil {
+	if err := EnsureJobsDir(config.JobsDir); err != nil {
 		return nil, err
 	}
 	warnIgnoredS3AuthKeys(config)
@@ -141,7 +142,7 @@ func LoadSendConfig(configFile string) (*models.ProjectConfig, error) {
 	if err := config.ValidateCommon(); err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}
-	if err := models.ValidateJobsDir(config.JobsDir); err != nil {
+	if err := EnsureJobsDir(config.JobsDir); err != nil {
 		return nil, err
 	}
 	warnIgnoredS3AuthKeys(config)
@@ -221,4 +222,33 @@ func SetConfigValue(key string, value any) {
 // This allows CLI flags to override config file values
 func BindFlagToConfig(flagName string, configKey string) error {
 	return viper.BindPFlag(configKey, nil) // Will be bound by cobra command
+}
+
+// EnsureJobsDir creates the jobs directory when it is missing. For an existing
+// directory it checks that the directory is writable.
+func EnsureJobsDir(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			if err := os.MkdirAll(path, 0755); err != nil {
+				return fmt.Errorf("failed to create jobs directory: %w", err)
+			}
+			return nil
+		}
+		return fmt.Errorf("cannot access jobs directory: %w", err)
+	}
+
+	if !info.IsDir() {
+		return fmt.Errorf("jobs_dir is not a directory: %s", path)
+	}
+
+	testFile := fmt.Sprintf("%s/.write_test_%s", path, uuid.New().String())
+	f, err := os.Create(testFile)
+	if err != nil {
+		return fmt.Errorf("jobs directory is not writable: %w", err)
+	}
+	_ = f.Close()
+	_ = os.Remove(testFile)
+
+	return nil
 }

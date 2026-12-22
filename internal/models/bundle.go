@@ -109,11 +109,12 @@ func CreateBundleChunk(metadata BundleMetadata, entries []map[string]any,
 // Splitting entryCount entries produces at most entryCount chunks, so sizing
 // the chunk id "{originalID}-chunk-{index}" and the total field of
 // searchset/history Bundles with entryCount makes the bound hold for every chunk.
-func MaxChunkWrapperSize(metadata BundleMetadata, entryCount int) int {
-	// The wrapper holds only strings, an int and an empty slice — the timestamp
-	// is formatted to a string first — so json.Marshal cannot fail here.
-	size, _ := CalculateJSONSize(chunkBundle(chunkID(metadata.ID, entryCount-1), metadata, []any{}, entryCount))
-	return size
+func MaxChunkWrapperSize(metadata BundleMetadata, entryCount int) (int, error) {
+	size, err := CalculateJSONSize(chunkBundle(chunkID(metadata.ID, entryCount-1), metadata, []any{}, entryCount))
+	if err != nil {
+		return 0, fmt.Errorf("failed to size the chunk wrapper: %w", err)
+	}
+	return size, nil
 }
 
 // ConvertChunkToBundle converts a BundleChunk into a valid FHIR Bundle JSON object

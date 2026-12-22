@@ -28,3 +28,18 @@ func TestRootCommand_FailureSuppressesUsageAndCobraError(t *testing.T) {
 	assert.NotContains(t, out.String(), "Usage:")
 	assert.NotContains(t, out.String(), "Error:")
 }
+
+func TestExecute_ShowsTheGivenVersion(t *testing.T) {
+	var out bytes.Buffer
+	rootCmd.SetOut(&out)
+	rootCmd.SetArgs([]string{"--version"})
+	t.Cleanup(func() {
+		rootCmd.SetArgs(nil)
+		rootCmd.SetOut(nil)
+		rootCmd.Version = ""
+	})
+
+	Execute("1.2.3")
+
+	assert.Equal(t, "Aether version 1.2.3\n", out.String())
+}

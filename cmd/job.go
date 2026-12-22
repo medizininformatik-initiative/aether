@@ -21,7 +21,7 @@ import (
 )
 
 // statusFieldWidth is the display width of the combined status symbol + text
-// column, matching the "%-24s" header allocation. The longest text is
+// column. The longest text is
 // "stopped (process died)" plus the symbol and a space.
 const statusFieldWidth = 24
 
@@ -267,8 +267,9 @@ func runJobList(cmd *cobra.Command, args []string) error {
 	})
 
 	// Print table header
-	fmt.Printf("%-52s %-24s %-20s %-8s %s\n", "JOB ID", "STATUS", "STEP", "FILES", "AGE")
-	fmt.Println("-----------------------------------------------------------------------------------------------------------------------")
+	header := fmt.Sprintf("%-52s %-*s %-20s %-8s %s", "JOB ID", statusFieldWidth, "STATUS", "STEP", "FILES", "AGE")
+	fmt.Println(header)
+	fmt.Println(strings.Repeat("-", 119))
 
 	// Print jobs
 	for _, j := range jobs {

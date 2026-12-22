@@ -15,9 +15,6 @@ import (
 var (
 	// verbose toggles debug-level logging across all subcommands.
 	verbose bool
-
-	// version is set via SetVersion before Execute
-	version = "dev"
 )
 
 // rootCmd represents the base command when called without any subcommands
@@ -68,7 +65,6 @@ Configuration:
 For more information:
   Documentation: https://github.com/medizininformatik-initiative/aether
   Report issues: https://github.com/medizininformatik-initiative/aether/issues`,
-	Version: version,
 
 	// A runtime failure already surfaces a single user-facing error via Execute;
 	// let Cobra neither reprint it nor dump the usage/flags block on error.
@@ -76,15 +72,10 @@ For more information:
 	SilenceErrors: true,
 }
 
-// SetVersion sets the version displayed by --version. Call before Execute.
-func SetVersion(v string) {
-	version = v
-	rootCmd.Version = v
-}
-
 // Execute adds all child commands to the root command and sets flags appropriately.
 // This is called by main.main(). It only needs to happen once to the rootCmd.
-func Execute() {
+func Execute(version string) {
+	rootCmd.Version = version
 	err := rootCmd.Execute()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)

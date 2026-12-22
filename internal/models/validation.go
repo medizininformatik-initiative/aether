@@ -4,10 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"strings"
-
-	"github.com/google/uuid"
 )
 
 // Validate checks if a PipelineJob has valid fields
@@ -23,6 +20,7 @@ func (j *PipelineJob) Validate() error {
 		j.validateInputTypeAndStatus,
 		j.validateCurrentStep,
 		j.validateTotals,
+		j.validateSteps,
 	)
 }
 
@@ -89,6 +87,18 @@ func (j *PipelineJob) validateTotals() error {
 	}
 	if j.TotalBytes < 0 {
 		return errors.New("total_bytes cannot be negative")
+	}
+	return nil
+}
+
+func (j *PipelineJob) validateSteps() error {
+	for _, step := range j.Steps {
+		if !IsValidStepName(step.Name) {
+			return fmt.Errorf("invalid step name: %s", step.Name)
+		}
+		if !IsValidStepStatus(step.Status) {
+			return fmt.Errorf("invalid step status: %s", step.Status)
+		}
 	}
 	return nil
 }
@@ -296,37 +306,5 @@ func (r *RetryConfig) Validate() error {
 	if r.InitialBackoffMs >= r.MaxBackoffMs {
 		return errors.New("initial_backoff_ms must be less than max_backoff_ms")
 	}
-	return nil
-}
-
-// ValidateJobsDir checks if the jobs directory exists and is writable
-// Creates the directory automatically if it doesn't exist
-func ValidateJobsDir(path string) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			// Create directory with appropriate permissions
-			if err := os.MkdirAll(path, 0755); err != nil {
-				return fmt.Errorf("failed to create jobs directory: %w", err)
-			}
-			// Directory created successfully, no need to check further
-			return nil
-		}
-		return fmt.Errorf("cannot access jobs directory: %w", err)
-	}
-
-	if !info.IsDir() {
-		return fmt.Errorf("jobs_dir is not a directory: %s", path)
-	}
-
-	// Check write permission by attempting to create a temp file
-	testFile := fmt.Sprintf("%s/.write_test_%s", path, uuid.New().String())
-	f, err := os.Create(testFile)
-	if err != nil {
-		return fmt.Errorf("jobs directory is not writable: %w", err)
-	}
-	_ = f.Close()
-	_ = os.Remove(testFile)
-
 	return nil
 }

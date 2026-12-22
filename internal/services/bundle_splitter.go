@@ -225,7 +225,10 @@ func SplitBundle(bundle map[string]any, thresholdBytes int) (models.SplitResult,
 		}, nil
 	}
 
-	wrapperBytes := models.MaxChunkWrapperSize(metadata, len(entries))
+	wrapperBytes, err := models.MaxChunkWrapperSize(metadata, len(entries))
+	if err != nil {
+		return models.SplitResult{}, err
+	}
 
 	// Partition entries using greedy algorithm
 	partitions, err := PartitionEntries(entries, thresholdBytes, wrapperBytes)

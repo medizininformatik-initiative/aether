@@ -11,6 +11,5 @@ import "github.com/medizininformatik-initiative/aether/cmd"
 var version = "dev"
 
 func main() {
-	cmd.SetVersion(version)
-	cmd.Execute()
+	cmd.Execute(version)
 }

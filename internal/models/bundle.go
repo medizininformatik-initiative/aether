@@ -39,10 +39,8 @@ type SplitResult struct {
 // ReassembledBundle represents the final Bundle after pseudonymization and reassembly
 // Contains all pseudonymized entries in original order with restored metadata
 type ReassembledBundle struct {
-	Bundle         map[string]any // Complete FHIR Bundle (JSON object)
-	EntryCount     int            // Total entries in reassembled Bundle
-	OriginalID     string         // Original Bundle.id
-	WasReassembled bool           // Whether Bundle was reassembled from chunks
+	Bundle     map[string]any // Complete FHIR Bundle (JSON object)
+	EntryCount int            // Total entries in reassembled Bundle
 }
 
 // OversizedResourceError indicates a single resource exceeds threshold

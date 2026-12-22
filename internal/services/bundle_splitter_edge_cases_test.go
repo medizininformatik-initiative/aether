@@ -399,8 +399,6 @@ func TestReassembleBundle_SingleChunk(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, result.EntryCount)
-	assert.False(t, result.WasReassembled) // Only 1 chunk means not split
-	assert.Equal(t, "test-bundle", result.OriginalID)
 }
 
 // TestSplitBundle_RealWorldScenario tests realistic large bundle splitting

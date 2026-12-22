@@ -341,13 +341,8 @@ func ReassembleBundle(metadata models.BundleMetadata, pseudonymizedChunks []map[
 		delete(reassembledBundle, "total")
 	}
 
-	// Extract the pseudonymized ID from the reassembled Bundle (which came from first chunk)
-	pseudonymizedID, _ := reassembledBundle["id"].(string)
-
 	return models.ReassembledBundle{
-		Bundle:         reassembledBundle,
-		EntryCount:     len(allEntries),
-		OriginalID:     pseudonymizedID,              // Use pseudonymized ID from first chunk (not original metadata)
-		WasReassembled: len(pseudonymizedChunks) > 1, // Only true if actually split
+		Bundle:     reassembledBundle,
+		EntryCount: len(allEntries),
 	}, nil
 }

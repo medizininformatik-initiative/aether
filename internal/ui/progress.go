@@ -127,6 +127,13 @@ func (s *Spinner) Stop(success bool) {
 	}
 }
 
+// StopWithMessage ends the spinner animation and prints the final line with
+// message as description. It prints no transient progress line first.
+func (s *Spinner) StopWithMessage(success bool, message string) {
+	s.description = message
+	s.Stop(success)
+}
+
 // UpdateMessage updates the spinner's description while it's running
 func (s *Spinner) UpdateMessage(message string) {
 	s.description = message

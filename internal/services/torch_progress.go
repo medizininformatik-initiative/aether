@@ -123,12 +123,6 @@ type torchTask struct {
 	Extension    []fhirExtension `json:"extension"`
 }
 
-// ProgressReporter is the seam an Extractor implements when it can report
-// extraction progress while it polls.
-type ProgressReporter interface {
-	SetProgressHandler(func(TORCHProgress))
-}
-
 // FetchJobProgress reads the torch-job-progress extension from
 // GET {BaseURL}/fhir/Task/{jobID}. It returns nil when the server does not
 // supply usable progress (error, non-200, no extension). It never fails the

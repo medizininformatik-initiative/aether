@@ -216,7 +216,8 @@ func TestCreatePollRequest_SuccessByVerifyingPollExecution(t *testing.T) {
 	extractionURL := server.URL + "/fhir/extraction/job-123"
 
 	// This tests poll request creation indirectly by executing polling
-	fileURLs, err := client.PollExtractionStatus(extractionURL, false)
+	fileURLsResult, err := client.PollExtractionStatus(extractionURL, false, nil)
+	fileURLs := fileURLsResult.FileURLs
 
 	assert.NoError(t, err)
 	assert.NotNil(t, fileURLs)

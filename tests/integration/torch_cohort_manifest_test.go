@@ -101,7 +101,8 @@ func TestTORCHClient_PollOfCohortJobLogsNoPatientIDOfManifest(t *testing.T) {
 	client := newManifestClient(m, &logs)
 	client.MarkCohortJob()
 
-	fileURLs, err := client.PollExtractionStatus(m.statusURL(), false)
+	fileURLsResult, err := client.PollExtractionStatus(m.statusURL(), false, nil)
+	fileURLs := fileURLsResult.FileURLs
 
 	require.NoError(t, err)
 	assert.Len(t, fileURLs, 1)
@@ -114,7 +115,7 @@ func TestTORCHClient_PollWithoutCohortLogsManifest(t *testing.T) {
 	var logs bytes.Buffer
 	client := newManifestClient(m, &logs)
 
-	_, err := client.PollExtractionStatus(m.statusURL(), false)
+	_, err := client.PollExtractionStatus(m.statusURL(), false, nil)
 
 	require.NoError(t, err)
 	assert.Contains(t, logs.String(), "pat-alpha-7f3")
@@ -139,7 +140,7 @@ func TestTORCHClient_UnreadableManifestOfCohortJobGivesNoPatientID(t *testing.T)
 			client := newManifestClient(m, &logs)
 			client.MarkCohortJob()
 
-			_, err := client.PollExtractionStatus(m.statusURL(), false)
+			_, err := client.PollExtractionStatus(m.statusURL(), false, nil)
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "can contain patient IDs")
@@ -155,7 +156,7 @@ func TestTORCHClient_UnreadableManifestWithoutCohortReportsBody(t *testing.T) {
 			var logs bytes.Buffer
 			client := newManifestClient(m, &logs)
 
-			_, err := client.PollExtractionStatus(m.statusURL(), false)
+			_, err := client.PollExtractionStatus(m.statusURL(), false, nil)
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "pat-alpha-7f3")

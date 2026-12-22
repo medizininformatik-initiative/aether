@@ -1,6 +1,7 @@
 package lib
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -89,32 +90,20 @@ func OpenFileForReading(filePath string) (io.ReadCloser, error) {
 	return reader, nil
 }
 
-// compressionWriter wraps a file with optional zstd compression.
+// compressionWriter owns a file and the zstd encoder that writes to it.
 type compressionWriter struct {
 	file    *os.File
 	encoder *zstd.Encoder
 }
 
-// Write implements io.Writer, delegating to the encoder if present.
+// Write implements io.Writer by compressing into the file.
 func (w *compressionWriter) Write(p []byte) (int, error) {
-	if w.encoder != nil {
-		return w.encoder.Write(p)
-	}
-	return w.file.Write(p)
+	return w.encoder.Write(p)
 }
 
-// Close closes the encoder (if present) and the underlying file.
+// Close closes the encoder, then the file, and returns both errors joined.
 func (w *compressionWriter) Close() error {
-	var firstErr error
-	if w.encoder != nil {
-		if err := w.encoder.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	if err := w.file.Close(); err != nil && firstErr == nil {
-		firstErr = err
-	}
-	return firstErr
+	return errors.Join(w.encoder.Close(), w.file.Close())
 }
 
 // getZstdEncoderLevel converts a string level to zstd.EncoderLevel.
@@ -162,6 +151,20 @@ func CreateCompressedFileWriter(filePath string, level string) (io.WriteCloser, 
 		file:    file,
 		encoder: encoder.(*zstd.Encoder),
 	}, nil
+}
+
+// CreateFileWriter creates a file writer that compresses with zstd when
+// compress is true and writes the bytes unchanged otherwise. Closing the
+// returned WriteCloser closes the file.
+func CreateFileWriter(filePath string, compress bool, level string) (io.WriteCloser, error) {
+	if compress {
+		return CreateCompressedFileWriter(filePath, level)
+	}
+	file, err := os.Create(filePath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create file: %w", err)
+	}
+	return file, nil
 }
 
 // ValidateCompressionLevel checks if the compression level is valid.

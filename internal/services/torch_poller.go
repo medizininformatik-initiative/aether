@@ -57,6 +57,7 @@ func createPollRequest(extractionURL string, c *TORCHClient) (*http.Request, err
 type pollOutcome struct {
 	complete    bool
 	fileURLs    []string
+	summary     *TORCHJobSummary
 	diagnostics string
 	retryable   bool
 	err         error
@@ -86,8 +87,7 @@ func (c *TORCHClient) handlePollResponse(resp *http.Response) pollOutcome {
 		if summaryErr != nil {
 			c.logger.Warn("TORCH summary cannot be read", "error", summaryErr)
 		}
-		c.jobSummary = summary
-		return pollOutcome{complete: true, fileURLs: fileURLs}
+		return pollOutcome{complete: true, fileURLs: fileURLs, summary: summary}
 
 	case http.StatusNotFound, http.StatusGone:
 		// Handle is dead — the job no longer exists on TORCH. Signal the caller

@@ -75,9 +75,9 @@ func TestImportStep_TorchResultURL_DownloadsFromPolledURL(t *testing.T) {
 	logger := testhelpers.QuietLogger()
 	var polledURL string
 	fake := &servicestest.MockExtractor{
-		PollFunc: func(url string, _ bool) ([]string, error) {
+		PollFunc: func(url string, _ bool, _ func(services.TORCHProgress)) (services.PollResult, error) {
 			polledURL = url
-			return []string{"http://torch/out.ndjson"}, nil
+			return services.PollResult{FileURLs: []string{"http://torch/out.ndjson"}}, nil
 		},
 		DownloadFunc: func([]string, string, bool, bool, string) ([]models.FHIRDataFile, error) {
 			return []models.FHIRDataFile{{FileName: "out.ndjson", FileSize: 7}, {FileName: "o2.ndjson", FileSize: 5}}, nil

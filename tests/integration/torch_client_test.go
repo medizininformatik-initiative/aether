@@ -214,7 +214,8 @@ func TestTORCHClient_PollExtractionStatus_ImmediateSuccess(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	urlsResult, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
+	urls := urlsResult.FileURLs
 
 	assert.NoError(t, err)
 	require.Len(t, urls, 2)
@@ -270,7 +271,8 @@ func TestTORCHClient_PollExtractionStatus_HTTP102Processing(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	urlsResult, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
+	urls := urlsResult.FileURLs
 
 	assert.NoError(t, err)
 	require.Len(t, urls, 1)
@@ -333,7 +335,8 @@ func TestTORCHClient_PollExtractionStatus_WithOperationOutcomeDiagnostics(t *tes
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	urlsResult, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
+	urls := urlsResult.FileURLs
 
 	assert.NoError(t, err)
 	require.Len(t, urls, 1)
@@ -401,7 +404,8 @@ func TestTORCHClient_PollExtractionStatus_DiagnosticsNotRepeated(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	urlsResult, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
+	urls := urlsResult.FileURLs
 
 	// Should succeed — the duplicate diagnostics are just not re-logged
 	assert.NoError(t, err)
@@ -464,7 +468,8 @@ func TestTORCHClient_PollExtractionStatus_CompletionLineDoesNotShowStaleDiagnost
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
 
 	read := testhelpers.CaptureStdoutForTest(t)
-	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", true)
+	urlsResult, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", true, nil)
+	urls := urlsResult.FileURLs
 	output := read()
 
 	require.NoError(t, err)
@@ -513,7 +518,7 @@ func TestTORCHClient_PollExtractionStatus_FailureShowsFailureMarker(t *testing.T
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
 
 	read := testhelpers.CaptureStdoutForTest(t)
-	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", true)
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", true, nil)
 	output := read()
 
 	require.Error(t, err)
@@ -555,7 +560,8 @@ func TestTORCHClient_PollExtractionStatus_EmptyOutput(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	urlsResult, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
+	urls := urlsResult.FileURLs
 
 	require.NoError(t, err)
 	assert.Empty(t, urls)
@@ -577,7 +583,8 @@ func TestTORCHClient_PollExtractionStatus_EmptyFHIRParametersGivesNoURLs(t *test
 		MaxPollingInterval: 50 * time.Millisecond,
 	}, httpClient, logger)
 
-	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	urlsResult, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
+	urls := urlsResult.FileURLs
 
 	require.NoError(t, err)
 	assert.Empty(t, urls)
@@ -602,7 +609,8 @@ func TestTORCHClient_PollExtractionStatus_EmptyOutputWithErrorsFails(t *testing.
 		MaxPollingInterval: 50 * time.Millisecond,
 	}, httpClient, logger)
 
-	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	urlsResult, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
+	urls := urlsResult.FileURLs
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "reported errors")
@@ -627,7 +635,7 @@ func TestTORCHClient_PollExtractionStatus_Timeout(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "timeout")
@@ -662,7 +670,7 @@ func TestTORCHClient_PollExtractionStatus_ServerError(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "500")
@@ -886,7 +894,8 @@ func TestTORCHClient_PollExtractionStatus_ExponentialBackoff(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	urlsResult, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
+	urls := urlsResult.FileURLs
 
 	assert.NoError(t, err)
 	assert.Len(t, urls, 1)
@@ -1003,7 +1012,8 @@ func pollSimpleOutput(t *testing.T, baseURLFor, urlFor func(serverURL string) st
 		MaxPollingInterval: 50 * time.Millisecond,
 	}
 	client := services.NewTORCHClient(cfg, httpClient, logger)
-	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	urlsResult, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
+	urls := urlsResult.FileURLs
 	return urls, server.URL, err
 }
 
@@ -1042,7 +1052,8 @@ func TestTORCHClient_ParseExtractionResult_FHIRFormat(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	urlsResult, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
+	urls := urlsResult.FileURLs
 
 	assert.NoError(t, err)
 	assert.Len(t, urls, 1)
@@ -1123,7 +1134,7 @@ func TestTORCHClient_ParseExtractionResult_InvalidJSON(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid JSON")
@@ -1533,7 +1544,7 @@ func TestTORCHClient_PollExtractionStatus_HttpDoError(t *testing.T) {
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
 
 	assert.Error(t, err, "Should eventually fail with extraction timeout")
 	assert.ErrorIs(t, err, services.ErrExtractionTimeout)
@@ -1572,7 +1583,8 @@ func TestTORCHClient_PollExtractionStatus_HttpDoErrorThenRecovers(t *testing.T) 
 	}
 
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
-	fileURLs, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	fileURLsResult, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
+	fileURLs := fileURLsResult.FileURLs
 
 	assert.NoError(t, err, "Should succeed after transient errors resolve")
 	assert.Len(t, fileURLs, 1, "Should return file URLs from successful response")
@@ -1937,7 +1949,8 @@ func TestTORCHClient_PollExtractionStatus_PluralFilesLabel(t *testing.T) {
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
 
 	read := testhelpers.CaptureStdoutForTest(t)
-	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", true)
+	urlsResult, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", true, nil)
+	urls := urlsResult.FileURLs
 	output := read()
 
 	require.NoError(t, err)
@@ -1970,7 +1983,7 @@ func TestTORCHClient_PollExtractionStatus_InvalidURLError(t *testing.T) {
 
 	// "%%" is an invalid percent-escape sequence: http.NewRequest -> url.Parse
 	// rejects it with `invalid URL escape "%%"`.
-	_, err := client.PollExtractionStatus("http://example.com/%%", false)
+	_, err := client.PollExtractionStatus("http://example.com/%%", false, nil)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to create poll request")
@@ -2058,7 +2071,7 @@ func TestTORCHClient_PollExtractionStatus_AuthError(t *testing.T) {
 
 	client := torchOAuthClient(tokenServer.URL)
 
-	_, err := client.PollExtractionStatus("http://torch.invalid/status", false)
+	_, err := client.PollExtractionStatus("http://torch.invalid/status", false, nil)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to add auth header")

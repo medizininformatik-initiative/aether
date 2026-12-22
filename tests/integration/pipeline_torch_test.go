@@ -1182,7 +1182,8 @@ func TestPipeline_TORCHExtraction_JobResumption(t *testing.T) {
 	t.Logf("Phase 2: Job reloaded from disk with extraction URL: %s", reloadedJob.TORCHExtractionURL)
 
 	// Resume polling using the saved extraction URL
-	urls, err := torchClient.PollExtractionStatus(reloadedJob.TORCHExtractionURL, false)
+	urlsResult, err := torchClient.PollExtractionStatus(reloadedJob.TORCHExtractionURL, false, nil)
+	urls := urlsResult.FileURLs
 	require.NoError(t, err)
 	require.Len(t, urls, 1)
 

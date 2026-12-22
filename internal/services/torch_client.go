@@ -31,10 +31,6 @@ type TORCHClient struct {
 	downloadClient *http.Client
 	stallTimeout   time.Duration
 	logger         *lib.Logger
-	// Optional. Not on the Extractor interface, so a caller reaches it
-	// through the ProgressReporter type assertion.
-	progressHandler func(TORCHProgress)
-	jobSummary      *TORCHJobSummary
 	// cohortJob hides the completion manifest, because TORCH puts the
 	// patient IDs of the request into it.
 	cohortJob bool
@@ -43,12 +39,6 @@ type TORCHClient struct {
 // MarkCohortJob tells the client that the job sends a cohort to TORCH.
 func (c *TORCHClient) MarkCohortJob() {
 	c.cohortJob = true
-}
-
-// SetProgressHandler registers a function that receives extraction progress
-// each time the reported progress changes during polling.
-func (c *TORCHClient) SetProgressHandler(fn func(TORCHProgress)) {
-	c.progressHandler = fn
 }
 
 // defaultDownloadStallTimeout applies when TORCHConfig.DownloadStallTimeout is
@@ -199,11 +189,18 @@ type CohortJobMarker interface {
 	MarkCohortJob()
 }
 
+// PollResult is the outcome of a completed extraction poll. Summary is nil when
+// the response has no usable job summary.
+type PollResult struct {
+	FileURLs []string
+	Summary  *TORCHJobSummary
+}
+
 // Extractor is the seam the TORCH client satisfies so the import step can be
 // tested against a fake adapter.
 type Extractor interface {
 	SubmitExtraction(crtdlPath string, patientIDs []string) (string, error)
-	PollExtractionStatus(extractionURL string, showProgress bool) ([]string, error)
+	PollExtractionStatus(extractionURL string, showProgress bool, onProgress func(TORCHProgress)) (PollResult, error)
 	DownloadExtractionFiles(fileURLs []string, destinationDir string, showProgress, compress bool, compressionLevel string) ([]models.FHIRDataFile, error)
 }
 
@@ -448,33 +445,26 @@ func (c *TORCHClient) SubmitExtractionWithContent(crtdlContent []byte) (string, 
 }
 
 // PollExtractionStatus polls the extraction status URL until completion or timeout
-// Returns the list of file URLs when extraction is complete
+// Returns the file URLs and the job summary when extraction is complete
 // Per TORCH API: GET Content-Location URL until HTTP 200, handle HTTP 202 as in-progress
 // Uses spinner for polling (duration unknown until extraction completes)
-func (c *TORCHClient) PollExtractionStatus(extractionURL string, showProgress bool) (fileURLs []string, err error) {
+func (c *TORCHClient) PollExtractionStatus(extractionURL string, showProgress bool, onProgress func(TORCHProgress)) (result PollResult, err error) {
 	c.logger.Info("Polling TORCH extraction status", "url", extractionURL)
-	c.jobSummary = nil
 
 	// Setup polling configuration
 	pollConfig := NewPollConfig(c.config)
 
 	// Start spinner for polling (duration unknown).
-	// UpdateMessage during polling overwrites the spinner's description with the
-	// most recent TORCH progress diagnostic, which can be a stale in-progress
-	// value (e.g., "cohort Size: 0") by the time the extraction completes. The
-	// deferred Stop is therefore primed with a definitive final message based on
-	// the actual outcome before the named return values are observed.
 	var spinner *ui.Spinner
 	if showProgress {
 		spinner = ui.NewSpinner("Waiting for TORCH extraction to complete")
 		spinner.Start()
 		defer func() {
 			if err == nil {
-				spinner.UpdateMessage(fmt.Sprintf("TORCH extraction complete (%s)", filesLabel(len(fileURLs))))
+				spinner.StopWithMessage(true, fmt.Sprintf("TORCH extraction complete (%s)", filesLabel(len(result.FileURLs))))
 			} else {
-				spinner.UpdateMessage("TORCH extraction failed")
+				spinner.StopWithMessage(false, "TORCH extraction failed")
 			}
-			spinner.Stop(err == nil)
 		}()
 	}
 
@@ -490,7 +480,7 @@ func (c *TORCHClient) PollExtractionStatus(extractionURL string, showProgress bo
 				"duration", pollConfig.GetElapsedTime(),
 				"timeout", pollConfig.Timeout,
 				"polls", pollConfig.PollCount)
-			return nil, ErrExtractionTimeout
+			return PollResult{}, ErrExtractionTimeout
 		}
 
 		pollConfig.IncrementPollCount()
@@ -499,7 +489,7 @@ func (c *TORCHClient) PollExtractionStatus(extractionURL string, showProgress bo
 		// Create poll request with authentication
 		req, reqErr := createPollRequest(extractionURL, c)
 		if reqErr != nil {
-			return nil, fmt.Errorf("failed to create poll request: %w", reqErr)
+			return PollResult{}, fmt.Errorf("failed to create poll request: %w", reqErr)
 		}
 
 		// Send request (single attempt; the poll loop owns the retry cadence)
@@ -507,7 +497,7 @@ func (c *TORCHClient) PollExtractionStatus(extractionURL string, showProgress bo
 		if doErr != nil {
 			if lib.IsPermanentConnectError(doErr) {
 				c.logger.Error("TORCH poll request cannot succeed", "error", doErr, "attempt", pollConfig.PollCount)
-				return nil, fmt.Errorf("poll TORCH extraction: %w", doErr)
+				return PollResult{}, fmt.Errorf("poll TORCH extraction: %w", doErr)
 			}
 			// Treat transient HTTP errors (timeouts, connection resets) as recoverable
 			// during polling — the extraction may still be running on the server.
@@ -526,7 +516,7 @@ func (c *TORCHClient) PollExtractionStatus(extractionURL string, showProgress bo
 				pollConfig.UpdateInterval()
 				continue
 			}
-			return nil, outcome.err
+			return PollResult{}, outcome.err
 		}
 
 		// 200/202 are contact with a live job — reset the liveness window so a
@@ -535,7 +525,7 @@ func (c *TORCHClient) PollExtractionStatus(extractionURL string, showProgress bo
 
 		if outcome.complete {
 			c.logger.Info("TORCH extraction completed", "polls", pollConfig.PollCount)
-			return outcome.fileURLs, nil
+			return PollResult{FileURLs: outcome.fileURLs, Summary: outcome.summary}, nil
 		}
 
 		// Prefer batch progress from the Task API; fall back to the
@@ -557,8 +547,8 @@ func (c *TORCHClient) PollExtractionStatus(extractionURL string, showProgress bo
 				if spinner != nil {
 					spinner.UpdateMessage(progress.TerminalLine())
 				}
-				if c.progressHandler != nil {
-					c.progressHandler(*progress)
+				if onProgress != nil {
+					onProgress(*progress)
 				}
 				lastProgressKey = key
 			}
@@ -766,30 +756,16 @@ func (c *TORCHClient) downloadFileOnce(fileURL, destPath string, compress bool, 
 		}
 	}
 
-	destFile, err := os.Create(destPath)
+	writer, err := lib.CreateFileWriter(destPath, compress, compressionLevel)
 	if err != nil {
 		return models.FHIRDataFile{}, fmt.Errorf("failed to create destination file: %w", err)
-	}
-
-	var writer io.WriteCloser = destFile
-	if compress {
-		compWriter, err := lib.CreateCompressedWriter(destFile, compressionLevel)
-		if err != nil {
-			_ = destFile.Close()
-			return models.FHIRDataFile{}, fmt.Errorf("failed to create compressed writer: %w", err)
-		}
-		writer = compWriter
 	}
 
 	source := &readErrorReader{reader: guardedBody}
 	bytesWritten, err := io.Copy(writer, source)
 
-	// The compressed writer holds data in a buffer, so a write failure can
-	// surface at close time. Keep every close error, not just the first.
+	// A compressed writer can fail at close time.
 	err = errors.Join(err, writer.Close())
-	if compress {
-		err = errors.Join(err, destFile.Close())
-	}
 
 	if err != nil {
 		_ = os.Remove(destPath)

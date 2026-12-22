@@ -98,12 +98,12 @@ func TestImportStep_TorchExtraction_ResubmitAfterDeadHandleSendsSameIDs(t *testi
 		submitted = append(submitted, ids)
 		return "http://torch/fhir/__status/job-1", nil
 	}
-	fake.PollFunc = func(string, bool) ([]string, error) {
+	fake.PollFunc = func(string, bool, func(services.TORCHProgress)) (services.PollResult, error) {
 		polls++
 		if polls == 1 {
-			return nil, services.ErrHandleDead
+			return services.PollResult{}, services.ErrHandleDead
 		}
-		return nil, nil
+		return services.PollResult{}, nil
 	}
 
 	_, err := runCohortTORCHImport(t, fake, "pat-alpha-7f3\npat-bravo-9c1\n", nil)
@@ -148,9 +148,9 @@ func (p *plainExtractor) SubmitExtraction(string, []string) (string, error) {
 	return "http://torch/fhir/__status/job-1", nil
 }
 
-func (p *plainExtractor) PollExtractionStatus(string, bool) ([]string, error) {
+func (p *plainExtractor) PollExtractionStatus(string, bool, func(services.TORCHProgress)) (services.PollResult, error) {
 	p.polls++
-	return []string{"http://torch/out.ndjson"}, nil
+	return services.PollResult{FileURLs: []string{"http://torch/out.ndjson"}}, nil
 }
 
 func (p *plainExtractor) DownloadExtractionFiles([]string, string, bool, bool, string) ([]models.FHIRDataFile, error) {

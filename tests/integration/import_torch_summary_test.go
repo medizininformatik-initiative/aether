@@ -72,7 +72,7 @@ func TestImportStep_TorchExtraction_PersistsAndLogsSummary(t *testing.T) {
 
 func TestImportStep_TorchExtraction_WarnsWhenSummaryHasPatientsButNoFiles(t *testing.T) {
 	fake := testhelpers.ExtractionMock(importSummary())
-	fake.PollFunc = func(string, bool) ([]string, error) { return nil, nil }
+	fake.PollResult.FileURLs = nil
 
 	_, logs, err := runTORCHExtractionImport(t, fake)
 
@@ -82,7 +82,7 @@ func TestImportStep_TorchExtraction_WarnsWhenSummaryHasPatientsButNoFiles(t *tes
 
 func TestImportStep_TorchExtraction_NoWarningWhenSummaryAndFilesAreEmpty(t *testing.T) {
 	fake := testhelpers.ExtractionMock(&services.TORCHJobSummary{FinalPatients: new(0), Raw: []byte(`{"Num-Final-Patients":0}`)})
-	fake.PollFunc = func(string, bool) ([]string, error) { return nil, nil }
+	fake.PollResult.FileURLs = nil
 
 	_, logs, err := runTORCHExtractionImport(t, fake)
 

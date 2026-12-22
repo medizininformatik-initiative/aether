@@ -197,7 +197,7 @@ func TestTORCHService_PollStatus_InProgress(t *testing.T) {
 	}
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
 
-	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
 	assert.Error(t, err)
 	assert.Equal(t, services.ErrExtractionTimeout, err)
 }
@@ -248,7 +248,8 @@ func TestTORCHService_PollStatus_Complete(t *testing.T) {
 	}
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
 
-	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	urlsResult, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
+	urls := urlsResult.FileURLs
 	assert.NoError(t, err)
 	require.Len(t, urls, 2)
 	assert.Equal(t, server.URL+"/output/batch-1.ndjson", urls[0])
@@ -310,9 +311,10 @@ func TestTORCHService_PollStatus_WithTaskProgress(t *testing.T) {
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
 
 	var reported []services.TORCHProgress
-	client.SetProgressHandler(func(p services.TORCHProgress) { reported = append(reported, p) })
+	onProgress := func(p services.TORCHProgress) { reported = append(reported, p) }
 
-	urls, err := client.PollExtractionStatus(server.URL+"/fhir/__status/"+jobID, false)
+	urlsResult, err := client.PollExtractionStatus(server.URL+"/fhir/__status/"+jobID, false, onProgress)
+	urls := urlsResult.FileURLs
 
 	require.NoError(t, err)
 	require.Len(t, urls, 1)
@@ -353,7 +355,7 @@ func TestTORCHService_PollStatus_Failed(t *testing.T) {
 	}
 	client := services.NewTORCHClient(torchConfig, httpClient, logger)
 
-	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false)
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-123", false, nil)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "500")
 }
@@ -548,7 +550,8 @@ func TestTORCHService_EndToEnd_SubmitPollDownload(t *testing.T) {
 	assert.Equal(t, server.URL+extractionJobPath, extractionURL)
 
 	// Poll until complete
-	urls, err := client.PollExtractionStatus(extractionURL, false)
+	urlsResult, err := client.PollExtractionStatus(extractionURL, false, nil)
+	urls := urlsResult.FileURLs
 	require.NoError(t, err)
 	require.Len(t, urls, 1)
 

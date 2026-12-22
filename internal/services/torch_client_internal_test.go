@@ -187,7 +187,7 @@ func TestPollExtractionStatus_FailsAtOnceOnCertificateError(t *testing.T) {
 	client := newPollTestClient(server.URL)
 
 	start := time.Now()
-	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-1", false)
+	_, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-1", false, nil)
 
 	require.Error(t, err)
 	assert.True(t, lib.IsPermanentConnectError(err), "error: %v", err)
@@ -199,7 +199,7 @@ func TestPollExtractionStatus_FailsAtOnceOnUnknownHost(t *testing.T) {
 	client := newPollTestClient("http://torch.invalid")
 
 	start := time.Now()
-	_, err := client.PollExtractionStatus("http://torch.invalid/fhir/extraction/job-1", false)
+	_, err := client.PollExtractionStatus("http://torch.invalid/fhir/extraction/job-1", false, nil)
 
 	require.Error(t, err)
 	assert.True(t, lib.IsPermanentConnectError(err), "error: %v", err)
@@ -222,7 +222,8 @@ func TestPollExtractionStatus_RepeatsAfterConnectionReset(t *testing.T) {
 	defer server.Close()
 	client := newPollTestClient(server.URL)
 
-	urls, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-1", false)
+	urlsResult, err := client.PollExtractionStatus(server.URL+"/fhir/extraction/job-1", false, nil)
+	urls := urlsResult.FileURLs
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"http://example.test/a.ndjson"}, urls)

@@ -768,8 +768,10 @@ func (c *TORCHClient) downloadFileOnce(fileURL, destPath string, compress bool, 
 
 	fileInfo, statErr := os.Stat(destPath)
 	var fileSize int64
+	createdAt := time.Now()
 	if statErr == nil {
 		fileSize = fileInfo.Size()
+		createdAt = fileInfo.ModTime()
 	} else {
 		fileSize = bytesWritten
 	}
@@ -787,7 +789,7 @@ func (c *TORCHClient) downloadFileOnce(fileURL, destPath string, compress bool, 
 		FileSize:   fileSize,
 		SourceStep: models.StepTorchImport,
 		LineCount:  lineCount,
-		CreatedAt:  lib.GetFileModTime(destPath),
+		CreatedAt:  createdAt,
 	}, nil
 }
 

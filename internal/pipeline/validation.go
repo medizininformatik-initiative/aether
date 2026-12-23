@@ -169,7 +169,7 @@ type chunkValidationResult struct {
 func validateFile(inputFile, reportFile string, client services.ResourceValidator, logger *lib.Logger, maxConcurrent int, thresholdBytes int) (int, int, error) {
 	resources, err := readNDJSONResources(inputFile)
 	if err != nil {
-		return len(resources), 0, err
+		return 0, 0, err
 	}
 
 	if len(resources) == 0 {
@@ -182,7 +182,7 @@ func validateFile(inputFile, reportFile string, client services.ResourceValidato
 
 	chunks, err := chunkResources(resources, thresholdBytes, logger)
 	if err != nil {
-		return len(resources), 0, fmt.Errorf("failed to chunk resources: %w", err)
+		return 0, 0, fmt.Errorf("failed to chunk resources: %w", err)
 	}
 
 	logger.Debug("Chunked resources for validation",
@@ -199,8 +199,7 @@ func validateFile(inputFile, reportFile string, client services.ResourceValidato
 	return len(resources), chunksWithErrors, err
 }
 
-// readNDJSONResources parses all resources of an NDJSON file. On a parse error it
-// returns the resources before the malformed line.
+// readNDJSONResources parses all resources of an NDJSON file.
 func readNDJSONResources(inputFile string) ([]map[string]any, error) {
 	inFile, err := lib.OpenFileForReading(inputFile)
 	if err != nil {
@@ -218,7 +217,7 @@ func readNDJSONResources(inputFile string) ([]map[string]any, error) {
 			if errors.Is(err, io.EOF) {
 				return resources, nil
 			}
-			return resources, fmt.Errorf("failed to parse resource %d: %w", len(resources)+1, err)
+			return nil, fmt.Errorf("failed to parse resource %d: %w", len(resources)+1, err)
 		}
 		resources = append(resources, resource)
 	}

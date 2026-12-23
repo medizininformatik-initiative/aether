@@ -101,7 +101,7 @@ func runStep(step Step, ctx *StepContext) error {
 	result, err := step.Run(ctx)
 
 	if errors.Is(err, ErrPaused) {
-		if terr := transitionStep(current, models.StepStatusWaiting); terr != nil {
+		if terr := checkTransition(current, models.StepStatusWaiting); terr != nil {
 			return terr
 		}
 		current.Status = models.StepStatusWaiting
@@ -119,7 +119,7 @@ func runStep(step Step, ctx *StepContext) error {
 	if err != nil {
 		errType := classifyServiceError(err)
 		lib.LogStepFailed(ctx.Logger, string(name), ctx.Job.JobID, err, errType == models.ErrorTypeTransient)
-		if terr := transitionStep(current, models.StepStatusFailed); terr != nil {
+		if terr := checkTransition(current, models.StepStatusFailed); terr != nil {
 			return terr
 		}
 		*current = models.FailStep(*current, errType, err.Error(), 0)
@@ -133,7 +133,7 @@ func runStep(step Step, ctx *StepContext) error {
 // the result, and log completion. Both the normal path and the stop-after-completion
 // path funnel through it.
 func completeStep(current *models.PipelineStep, name models.StepName, ctx *StepContext, result StepResult, startTime time.Time) error {
-	if terr := transitionStep(current, models.StepStatusCompleted); terr != nil {
+	if terr := checkTransition(current, models.StepStatusCompleted); terr != nil {
 		return terr
 	}
 	*current = models.CompleteStep(*current, result.FilesProcessed, result.BytesProcessed)
@@ -141,8 +141,8 @@ func completeStep(current *models.PipelineStep, name models.StepName, ctx *StepC
 	return nil
 }
 
-// transitionStep rejects an illegal status change before it is applied.
-func transitionStep(step *models.PipelineStep, to models.StepStatus) error {
+// checkTransition rejects an illegal status change. It does not apply the change.
+func checkTransition(step *models.PipelineStep, to models.StepStatus) error {
 	if !models.CanTransitionTo(step.Status, to) {
 		return fmt.Errorf("illegal transition for step %s: %s -> %s", step.Name, step.Status, to)
 	}

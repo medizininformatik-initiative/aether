@@ -9,11 +9,21 @@ import (
 	"github.com/medizininformatik-initiative/aether/internal/models"
 )
 
+// ServiceName labels the service of a classified error.
+type ServiceName string
+
+const (
+	ServiceDIMP       ServiceName = "DIMP"
+	ServiceValidation ServiceName = "validation"
+	ServiceFlattener  ServiceName = "Flattener"
+	ServiceDownload   ServiceName = "download"
+)
+
 // ServiceError is the single classified error for FHIR-JSON service calls
 // (DIMP, validation, flattener). It carries the originating service so its
 // message can surface service-specific operator guidance.
 type ServiceError struct {
-	Service    string
+	Service    ServiceName
 	StatusCode int
 	Status     string
 	ErrorType  models.ErrorType
@@ -35,9 +45,9 @@ func (e *ServiceError) IsRetryable() bool {
 }
 
 // serviceHint returns operator guidance for known service/status combinations.
-func serviceHint(service string, statusCode int) string {
+func serviceHint(service ServiceName, statusCode int) string {
 	switch service {
-	case "DIMP":
+	case ServiceDIMP:
 		if statusCode == 500 {
 			return "\n\nPossible causes:" +
 				"\n  - VFPS pseudonymization namespace not initialized" +
@@ -46,7 +56,7 @@ func serviceHint(service string, statusCode int) string {
 				"\n\nFor VFPS namespace errors, ensure the required namespace(s) are created via the VFPS API:" +
 				"\n  curl -X POST http://vfps:8080/api/v1/Namespace -H 'content-type: application/json' -d '{\"name\":\"patient-identifiers\",...}'"
 		}
-	case "Flattener":
+	case ServiceFlattener:
 		switch statusCode {
 		case 400:
 			return "\n\nPossible causes:" +
@@ -69,7 +79,7 @@ const maxErrorBodyBytes = 64 << 10
 // classifyHTTPResponse reads an error response body and builds the single
 // classified ServiceError. This is the one HTTP-status error-classification
 // block shared by every FHIR-JSON client.
-func classifyHTTPResponse(service string, resp *http.Response) *ServiceError {
+func classifyHTTPResponse(service ServiceName, resp *http.Response) *ServiceError {
 	return &ServiceError{
 		Service:    service,
 		StatusCode: resp.StatusCode,

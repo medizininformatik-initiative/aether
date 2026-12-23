@@ -177,96 +177,63 @@ func (c *HTTPClient) Put(url string, contentType string, body []byte) (*http.Res
 
 // Do executes an HTTP request with retry logic for transient errors
 func (c *HTTPClient) Do(req *http.Request) (*http.Response, error) {
+	var bodyBytes []byte
+	if req.Body != nil {
+		var err error
+		bodyBytes, err = io.ReadAll(req.Body)
+		if err != nil {
+			return nil, fmt.Errorf("read request body: %w", err)
+		}
+	}
+
 	var resp *http.Response
 	var lastErr error
 
-	// Retry logic
 	for attempt := 0; attempt < c.retryConfig.MaxAttempts; attempt++ {
-		// Clone request body if needed (body can only be read once)
-		var bodyBytes []byte
-		if req.Body != nil {
-			bodyBytes, _ = io.ReadAll(req.Body)
+		if bodyBytes != nil {
 			req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 		}
 
-		// Execute request
 		startTime := time.Now()
 		resp, lastErr = c.client.Do(req)
 		duration := time.Since(startTime)
 
-		// Log the request
 		lib.LogServiceCall(c.logger, req.URL.Host, req.URL.Path, req.Method)
 
-		// Success
 		if lastErr == nil {
-			// Log response
 			lib.LogServiceResponse(c.logger, req.URL.Host, resp.StatusCode, duration)
 
-			// Check if HTTP status indicates error
-			if resp.StatusCode >= 400 {
-				errorType := lib.ClassifyHTTPError(resp.StatusCode)
-
-				// Return the response (so the caller can read and classify the
-				// error body) for non-transient statuses, and for transient
-				// statuses once no retry attempt remains. Only retry a transient
-				// status when a further attempt will actually run.
-				if errorType == models.ErrorTypeNonTransient || attempt >= c.retryConfig.MaxAttempts-1 {
-					return resp, nil
-				}
-
-				statusErr := fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
-				lib.LogRetry(c.logger, req.URL.String(), attempt, c.retryConfig.MaxAttempts, statusErr)
-				lastErr = statusErr
-
-				// Close response body before retry
-				_ = resp.Body.Close()
-
-				backoff := lib.CalculateBackoff(attempt, c.retryConfig.InitialBackoffMs, c.retryConfig.MaxBackoffMs)
-				if err := sleepContext(req.Context(), backoff); err != nil {
-					return nil, fmt.Errorf("retry wait ended: %w (last error: %v)", err, lastErr)
-				}
-
-				// Reset request body for retry
-				if bodyBytes != nil {
-					req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-				}
-
-				continue
+			if resp.StatusCode < 400 {
+				return resp, nil
 			}
 
-			return resp, nil
-		}
+			// The caller reads and classifies the error body, so return the
+			// response for a non-transient status, and for a transient status
+			// when no further attempt remains.
+			errorType := lib.ClassifyHTTPError(resp.StatusCode)
+			if errorType == models.ErrorTypeNonTransient || attempt >= c.retryConfig.MaxAttempts-1 {
+				return resp, nil
+			}
 
-		if c.noTimeoutRetry && isClientTimeout(lastErr) {
-			return nil, lastErr
-		}
-
-		// Network error occurred
-		// Check if it's a retryable network error
-		if lib.IsNetworkError(lastErr) {
-			errorType := models.ErrorTypeTransient
-			if lib.ShouldRetry(errorType, attempt, c.retryConfig.MaxAttempts) {
-				lib.LogRetry(c.logger, req.URL.String(), attempt, c.retryConfig.MaxAttempts, lastErr)
-
-				// Wait before retry
-				if attempt < c.retryConfig.MaxAttempts-1 {
-					backoff := lib.CalculateBackoff(attempt, c.retryConfig.InitialBackoffMs, c.retryConfig.MaxBackoffMs)
-					if err := sleepContext(req.Context(), backoff); err != nil {
-						return nil, fmt.Errorf("retry wait ended: %w (last error: %v)", err, lastErr)
-					}
-				}
-
-				// Reset request body for retry
-				if bodyBytes != nil {
-					req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-				}
-
-				continue
+			lastErr = fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
+			_ = resp.Body.Close()
+		} else {
+			if c.noTimeoutRetry && isClientTimeout(lastErr) {
+				return nil, lastErr
+			}
+			if !lib.IsNetworkError(lastErr) {
+				return nil, lastErr
 			}
 		}
 
-		// Non-retryable error
-		return nil, lastErr
+		lib.LogRetry(c.logger, req.URL.String(), attempt, c.retryConfig.MaxAttempts, lastErr)
+
+		if attempt < c.retryConfig.MaxAttempts-1 {
+			backoff := lib.CalculateBackoff(attempt, c.retryConfig.InitialBackoffMs, c.retryConfig.MaxBackoffMs)
+			if err := sleepContext(req.Context(), backoff); err != nil {
+				return nil, fmt.Errorf("retry wait ended: %w (last error: %v)", err, lastErr)
+			}
+		}
 	}
 
 	return nil, fmt.Errorf("request failed after %d attempts: %w", c.retryConfig.MaxAttempts, lastErr)
@@ -353,7 +320,7 @@ type FHIRRequest struct {
 	ContentType string // defaults to application/fhir+json when empty
 	Body        any    // marshaled to JSON when non-nil
 	Auth        models.AuthConfig
-	Service     string // labels classified errors (e.g. "DIMP", "validation")
+	Service     ServiceName
 }
 
 // DoFHIRJSON executes a FHIR-JSON request end to end: marshal the body, apply
@@ -434,7 +401,7 @@ func markTruncatedBody(err error) error {
 // keep the body: a download URL often returns a full HTML error page.
 func downloadStatusError(resp *http.Response) *ServiceError {
 	return &ServiceError{
-		Service:    "download",
+		Service:    ServiceDownload,
 		StatusCode: resp.StatusCode,
 		Status:     resp.Status,
 		ErrorType:  lib.ClassifyHTTPError(resp.StatusCode),

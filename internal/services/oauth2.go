@@ -19,6 +19,9 @@ type oauth2CacheKey struct {
 	clientID  string
 }
 
+// oauth2ExpiryMargin is the time before expiry at which a token stops being used.
+const oauth2ExpiryMargin = 30 * time.Second
+
 type oauth2CacheEntry struct {
 	token     string
 	expiresAt time.Time
@@ -89,16 +92,14 @@ func FetchOAuth2Token(ctx context.Context, issuerURI, clientID, clientSecret str
 		return "", fmt.Errorf("token response missing access_token")
 	}
 
-	// Cache the token with a small buffer before expiration (30 seconds)
-	entry := oauth2CacheEntry{token: tokenResp.AccessToken}
-	if tokenResp.ExpiresIn > 30 {
-		entry.expiresAt = time.Now().Add(time.Duration(tokenResp.ExpiresIn-30) * time.Second)
-	} else {
-		// Token expires very soon, don't cache
-		entry.expiresAt = time.Now()
+	lifetime := time.Duration(tokenResp.ExpiresIn)*time.Second - oauth2ExpiryMargin
+	if lifetime <= 0 {
+		httpClient.logger.Debug("OAuth2 token is not cached: lifetime too short", "expires_in", tokenResp.ExpiresIn)
+		return tokenResp.AccessToken, nil
 	}
+
 	oauth2TokenCache.Lock()
-	oauth2TokenCache.entries[cacheKey] = entry
+	oauth2TokenCache.entries[cacheKey] = oauth2CacheEntry{token: tokenResp.AccessToken, expiresAt: time.Now().Add(lifetime)}
 	oauth2TokenCache.Unlock()
 
 	return tokenResp.AccessToken, nil

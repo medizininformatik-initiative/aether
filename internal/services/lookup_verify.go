@@ -24,7 +24,7 @@ func groupWarningsByCode(findings []flattenlookup.Finding) []LookupWarning {
 		if _, seen := locations[finding.Code]; !seen {
 			codes = append(codes, finding.Code)
 		}
-		locations[finding.Code] = append(locations[finding.Code], formatFindingLocation(finding))
+		locations[finding.Code] = append(locations[finding.Code], formatFindingMessage(finding))
 	}
 
 	var warnings []LookupWarning
@@ -40,12 +40,10 @@ func groupWarningsByCode(findings []flattenlookup.Finding) []LookupWarning {
 
 // formatFinding renders one finding with its location context.
 func formatFinding(finding flattenlookup.Finding) string {
-	return fmt.Sprintf("[%s] %s", finding.Code, formatFindingLocation(finding))
+	return fmt.Sprintf("[%s] %s", finding.Code, formatFindingMessage(finding))
 }
 
-// formatFindingLocation renders the message of a finding with its location
-// context, without the code prefix.
-func formatFindingLocation(finding flattenlookup.Finding) string {
+func formatFindingMessage(finding flattenlookup.Finding) string {
 	msg := finding.Message
 	if finding.Element != "" {
 		msg = fmt.Sprintf("element '%s': %s", finding.Element, msg)

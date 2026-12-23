@@ -61,20 +61,23 @@ func discoverSendFiles(inputDir string, mode models.SendMode) ([]send.File, erro
 
 	files := make([]send.File, len(paths))
 	for i, path := range paths {
-		files[i] = send.File{Path: path, Name: relativeName(inputDir, path)}
+		name, err := relativeName(inputDir, path)
+		if err != nil {
+			return nil, err
+		}
+		files[i] = send.File{Path: path, Name: name}
 	}
 
 	return files, nil
 }
 
-// relativeName gives the path relative to the directory, or the base name when
-// no relative path exists.
-func relativeName(dir, path string) string {
+// relativeName gives the path relative to the directory.
+func relativeName(dir, path string) (string, error) {
 	name, err := filepath.Rel(dir, path)
 	if err != nil {
-		return filepath.Base(path)
+		return "", fmt.Errorf("failed to relate %s to %s: %w", path, dir, err)
 	}
-	return name
+	return name, nil
 }
 
 // listSendPaths lists the paths to send for the mode.

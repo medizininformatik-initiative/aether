@@ -100,9 +100,10 @@ func (s importStep) importFiles(ctx *StepContext, httpClient *services.HTTPClien
 		return importLocal(ctx, importDir)
 	case models.StepHttpImport:
 		return importHTTP(ctx, httpClient, importDir)
-	default:
-		// checkImportInputType has already rejected every other step name.
+	case models.StepTorchImport:
 		return importTORCH(ctx, httpClient, importDir)
+	default:
+		return nil, fmt.Errorf("unsupported import step: %s", s.name)
 	}
 }
 

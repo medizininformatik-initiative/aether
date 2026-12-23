@@ -33,3 +33,18 @@ func TestImportStep_UnsupportedName(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported import step")
 }
+
+func TestImportStep_ImportFilesRejectsUnsupportedName(t *testing.T) {
+	job := &models.PipelineJob{
+		JobID:     "test-job-123",
+		InputType: models.InputTypeLocal,
+		Config:    models.ProjectConfig{JobsDir: t.TempDir()},
+	}
+	ctx := &StepContext{Job: job, Layout: services.NewJobLayoutForDir(t.TempDir(), nil), Logger: lib.NewLogger(lib.LogLevelInfo)}
+
+	files, err := importStep{name: models.StepDIMP}.importFiles(ctx, nil)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported import step")
+	assert.Nil(t, files)
+}

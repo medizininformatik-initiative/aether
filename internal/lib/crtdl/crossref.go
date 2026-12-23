@@ -59,11 +59,8 @@ func dateFilterFindings(groups []attributeGroup) []Finding {
 			if f.Type != "date" || f.Start == "" || f.End == "" {
 				continue
 			}
-			start, startErr := time.Parse(time.DateOnly, f.Start)
-			end, endErr := time.Parse(time.DateOnly, f.End)
-			if startErr != nil || endErr != nil {
-				continue
-			}
+			start, _ := time.Parse(time.DateOnly, f.Start)
+			end, _ := time.Parse(time.DateOnly, f.End)
 			if end.Before(start) {
 				findings = append(findings, Finding{
 					Code:  "filter-date-order",

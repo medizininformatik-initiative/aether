@@ -153,16 +153,8 @@ func FormatETA(eta time.Duration) string {
 		return "< 1s"
 	}
 
-	// Equivalent mutant: at eta == time.Minute both branches return "1m0s",
-	// thus no test can find a change of < to <=.
-	if eta < time.Minute {
-		return eta.Round(time.Second).String()
-	}
-
 	if eta < time.Hour {
-		minutes := int(eta.Minutes())
-		seconds := int(eta.Seconds()) % 60
-		return fmt.Sprintf("%dm%ds", minutes, seconds)
+		return eta.Round(time.Second).String()
 	}
 
 	hours := int(eta.Hours())

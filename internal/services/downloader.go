@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/medizininformatik-initiative/aether/internal/lib"
 	"github.com/medizininformatik-initiative/aether/internal/models"
@@ -76,8 +77,10 @@ func DownloadFromURL(url string, destinationDir string, httpClient *HTTPClient, 
 
 	fileInfo, statErr := os.Stat(destPath)
 	var fileSize int64
+	createdAt := time.Now()
 	if statErr == nil {
 		fileSize = fileInfo.Size()
+		createdAt = fileInfo.ModTime()
 	} else {
 		// Fallback to bytesDownloaded if stat fails (defensive)
 		fileSize = bytesDownloaded
@@ -97,7 +100,7 @@ func DownloadFromURL(url string, destinationDir string, httpClient *HTTPClient, 
 		FileSize:   fileSize,
 		SourceStep: models.StepHttpImport,
 		LineCount:  lineCount,
-		CreatedAt:  lib.GetFileModTime(destPath),
+		CreatedAt:  createdAt,
 	}
 
 	return []models.FHIRDataFile{downloadedFile}, nil
@@ -162,8 +165,10 @@ func DownloadFromURLWithProgress(url string, destinationDir string, httpClient *
 
 	fileInfo, statErr := os.Stat(destPath)
 	var fileSize int64
+	createdAt := time.Now()
 	if statErr == nil {
 		fileSize = fileInfo.Size()
+		createdAt = fileInfo.ModTime()
 	} else {
 		// Fallback to bytesDownloaded if stat fails (defensive)
 		fileSize = bytesDownloaded
@@ -179,7 +184,7 @@ func DownloadFromURLWithProgress(url string, destinationDir string, httpClient *
 		FileSize:   fileSize,
 		SourceStep: models.StepHttpImport,
 		LineCount:  lineCount,
-		CreatedAt:  lib.GetFileModTime(destPath),
+		CreatedAt:  createdAt,
 	}
 
 	return []models.FHIRDataFile{downloadedFile}, nil

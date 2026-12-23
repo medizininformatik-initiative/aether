@@ -22,8 +22,8 @@ jobs:
       - name: Install Vale
         env:
           # renovate: datasource=github-release-attachments depName=errata-ai/vale
-          VALE_VERSION: v3.30.0
-          VALE_CHECKSUM: 7405d6da97dc2484650a96fefad003f844ff968def2d7a816e6953f001ab4819
+          VALE_VERSION: v3.33.1
+          VALE_CHECKSUM: 72ea3b5b3fd73a06c036e30327feba0d0f90b76bb0921164be389f3feeea6bf1
         run: .github/scripts/install-vale.sh
 
       # Downloads the Google style package declared in .vale.ini. The custom

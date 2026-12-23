@@ -65,7 +65,7 @@ func (c *ValidationClient) ValidateResource(resource map[string]any) (*Validatio
 		URL:         url,
 		ContentType: fhirJSONContentType,
 		Body:        resource,
-		Service:     "validation",
+		Service:     ServiceValidation,
 	}, &outcome)
 	if err != nil {
 		c.logger.Error("Validation request failed",

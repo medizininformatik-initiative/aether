@@ -85,7 +85,7 @@ func (c *DIMPClient) Pseudonymize(resource map[string]any) (map[string]any, erro
 		ContentType: contentType,
 		Body:        body,
 		Auth:        c.auth,
-		Service:     "DIMP",
+		Service:     ServiceDIMP,
 	}, &pseudonymized)
 	if err != nil {
 		c.logger.Error("DIMP request failed",

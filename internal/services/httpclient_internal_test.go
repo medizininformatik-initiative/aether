@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -118,4 +119,52 @@ func TestHTTPClients_ReturnEOFUnwrapped(t *testing.T) {
 	}
 
 	assert.Equal(t, io.EOF, err, "readers compare io.EOF by identity")
+}
+
+type failingBody struct{}
+
+func (failingBody) Read([]byte) (int, error) { return 0, errors.New("body broke") }
+func (failingBody) Close() error             { return nil }
+
+func TestHTTPClient_Do_ReturnsBodyReadError(t *testing.T) {
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+	}))
+	t.Cleanup(server.Close)
+	client := NewHTTPClient(time.Second, models.RetryConfig{MaxAttempts: 3, InitialBackoffMs: 1, MaxBackoffMs: 1},
+		models.TLSConfig{}, lib.NewLogger(lib.LogLevelError))
+
+	req, err := http.NewRequest(http.MethodPost, server.URL, failingBody{})
+	require.NoError(t, err)
+
+	resp, err := client.Do(req)
+
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	require.ErrorContains(t, err, "body broke")
+	assert.Zero(t, calls)
+}
+
+func TestHTTPClient_Do_SendsFullBodyOnEachAttempt(t *testing.T) {
+	var bodies []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		if len(bodies) < 3 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client := NewHTTPClient(time.Second, models.RetryConfig{MaxAttempts: 3, InitialBackoffMs: 1, MaxBackoffMs: 1},
+		models.TLSConfig{}, lib.NewLogger(lib.LogLevelError))
+
+	req, err := http.NewRequest(http.MethodPost, server.URL, strings.NewReader("payload"))
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	assert.Equal(t, []string{"payload", "payload", "payload"}, bodies)
 }

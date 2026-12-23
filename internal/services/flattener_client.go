@@ -133,7 +133,7 @@ func (c *FlattenerClient) Flatten(viewDef models.ViewDefinition, resources []jso
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode >= 400 {
-		return nil, classifyHTTPResponse("Flattener", resp)
+		return nil, classifyHTTPResponse(ServiceFlattener, resp)
 	}
 
 	rows, err := c.decodeNDJSONRows(resp.Body, ExtractColumnNames(viewDef), len(resources))
@@ -252,7 +252,7 @@ func checkMetadataResponse(resp *http.Response) error {
 	if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
 		return nil
 	}
-	return classifyHTTPResponse("Flattener", resp)
+	return classifyHTTPResponse(ServiceFlattener, resp)
 }
 
 // timeoutHint names the configuration keys that prevent a timeout. It
